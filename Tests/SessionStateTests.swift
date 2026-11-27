@@ -18,7 +18,7 @@ struct SessionStateTests {
     }
     func workspace(_ name: String, _ columns: [[String?]]) -> SessionState.WorkspaceState {
       SessionState.WorkspaceState(
-        name: name, columns: columns.map(column), focusedColumnIndex: 0, scrollX: 0)
+        name: name, columns: columns.map(column), focusedColumnIndex: 0)
     }
 
     // What launch hands `ScrollbackStore.pruneOrphans`. Missing an id
@@ -56,8 +56,7 @@ struct SessionStateTests {
               heightRatios: []
             )
           ],
-          focusedColumnIndex: 0,
-          scrollX: 0
+          focusedColumnIndex: 0
         )
       ],
       focusedWorkspaceIndex: 0
@@ -125,7 +124,7 @@ struct SessionStateTests {
             ),
           ],
           focusedColumnIndex: 0,
-          scrollX: 120
+          scrollAnchor: ScrollAnchor(columnId: "col-b", offset: -6, focusSeated: true)
         ),
         SessionState.WorkspaceState(
           columns: [
@@ -136,8 +135,7 @@ struct SessionStateTests {
               heightRatios: []
             )
           ],
-          focusedColumnIndex: 0,
-          scrollX: 0
+          focusedColumnIndex: 0
         ),
       ],
       focusedWorkspaceIndex: 1,
@@ -155,7 +153,7 @@ struct SessionStateTests {
     let ws0 = decoded.workspaces[0]
     #expect(ws0.columns.count == 2)
     #expect(ws0.focusedColumnIndex == 0)
-    #expect(ws0.scrollX == 120)
+    #expect(ws0.scrollAnchor == ScrollAnchor(columnId: "col-b", offset: -6, focusSeated: true))
     #expect(ws0.columns[0].panes.count == 2)
     #expect(ws0.columns[0].panes[0].address == "e05://terminal")
     #expect(ws0.columns[0].focusedPaneIndex == 1)
@@ -167,7 +165,7 @@ struct SessionStateTests {
 
     let ws1 = decoded.workspaces[1]
     #expect(ws1.columns.count == 1)
-    #expect(ws1.scrollX == 0)
+    #expect(ws1.scrollAnchor == nil)
   }
 
   @Test("single workspace with single terminal column")
@@ -183,8 +181,7 @@ struct SessionStateTests {
               heightRatios: []
             )
           ],
-          focusedColumnIndex: 0,
-          scrollX: 0
+          focusedColumnIndex: 0
         )
       ],
       focusedWorkspaceIndex: 0
@@ -217,7 +214,7 @@ struct SessionStateTests {
                 panes: [SessionState.PaneState(address: "e05://terminal")],
                 focusedPaneIndex: 0, width: 640, heightRatios: [])
             ],
-            focusedColumnIndex: 0, scrollX: 0)
+            focusedColumnIndex: 0)
         ],
         focusedWorkspaceIndex: 0)
       try JSONEncoder().encode(session).write(to: file)
@@ -295,6 +292,43 @@ struct SessionStateTests {
     }
   }
 
+  @Test("load(from:) reads a session with a point scroll offset and no anchor")
+  func loadWithRetiredScrollOffset() throws {
+    try withTempSessionDir { dir in
+      let file = dir.appendingPathComponent("session.json")
+      let json = """
+        {
+          "version": 1,
+          "workspaces": [
+            {
+              "columns": [
+                {
+                  "panes": [{"address": "e05://terminal"}],
+                  "focusedPaneIndex": 0,
+                  "width": 500,
+                  "heightRatios": [],
+                  "isFolded": false,
+                  "unfoldedWidth": 0,
+                  "isPinned": false
+                }
+              ],
+              "focusedColumnIndex": 0,
+              "scrollX": 120
+            }
+          ],
+          "focusedWorkspaceIndex": 0,
+          "urlBarVisible": false,
+          "sidebarPinned": false
+        }
+        """
+      try Data(json.utf8).write(to: file)
+
+      let loaded = SessionState.load(from: file)
+      #expect(loaded?.workspaces.first?.columns.count == 1)
+      #expect(loaded?.workspaces.first?.scrollAnchor == nil)
+    }
+  }
+
   private func withTempSessionDir(_ body: (URL) throws -> Void) throws {
     let dir = FileManager.default.temporaryDirectory
       .appendingPathComponent("session-load-\(UUID().uuidString)")
@@ -321,8 +355,7 @@ struct SessionStateTests {
               heightRatios: []
             )
           },
-          focusedColumnIndex: 0,
-          scrollX: 0
+          focusedColumnIndex: 0
         )
       ],
       focusedWorkspaceIndex: 0
@@ -361,8 +394,7 @@ struct SessionStateTests {
               heightRatios: [1]
             )
           ],
-          focusedColumnIndex: 0,
-          scrollX: 0
+          focusedColumnIndex: 0
         )
       ],
       focusedWorkspaceIndex: 0
@@ -417,8 +449,7 @@ struct SessionStateTests {
               heightRatios: [1]
             )
           ],
-          focusedColumnIndex: 0,
-          scrollX: 0
+          focusedColumnIndex: 0
         )
       ],
       focusedWorkspaceIndex: 0
@@ -454,8 +485,7 @@ struct SessionStateTests {
               heightRatios: [1]
             )
           ],
-          focusedColumnIndex: 0,
-          scrollX: 0
+          focusedColumnIndex: 0
         )
       ],
       focusedWorkspaceIndex: 0
@@ -508,8 +538,7 @@ struct SessionStateTests {
               heightRatios: []
             )
           },
-          focusedColumnIndex: 0,
-          scrollX: 0
+          focusedColumnIndex: 0
         )
       ],
       focusedWorkspaceIndex: 0
@@ -558,8 +587,7 @@ struct SessionStateTests {
                 heightRatios: []
               )
             ],
-            focusedColumnIndex: 0,
-            scrollX: 0
+            focusedColumnIndex: 0
           )
         ],
         focusedWorkspaceIndex: 0,
@@ -584,8 +612,7 @@ struct SessionStateTests {
           heightRatios: []
         )
       ],
-      focusedColumnIndex: 0,
-      scrollX: 0
+      focusedColumnIndex: 0
     )
 
     // Encoding `nil` must omit the key from the JSON payload — a
@@ -631,8 +658,7 @@ struct SessionStateTests {
               heightRatios: []
             )
           ],
-          focusedColumnIndex: 0,
-          scrollX: 0
+          focusedColumnIndex: 0
         )
       ],
       focusedWorkspaceIndex: 0
@@ -689,8 +715,7 @@ struct SessionStateTests {
               heightRatios: []
             )
           ],
-          focusedColumnIndex: 0,
-          scrollX: 0
+          focusedColumnIndex: 0
         )
       ],
       focusedWorkspaceIndex: 0,

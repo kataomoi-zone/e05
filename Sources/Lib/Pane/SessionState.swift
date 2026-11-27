@@ -17,7 +17,7 @@ public struct SessionState: Codable, Sendable {
   /// on a breaking change; `load` quarantines a file whose version is
   /// higher than this (a newer build's session an older build would
   /// misread) rather than loading a partially-understood layout.
-  static let currentSchemaVersion = 1
+  static let currentSchemaVersion = 2
 
   /// On-disk schema version. `Optional` (per the schema-evolution rule
   /// above) so a session.json written before this field existed decodes
@@ -71,8 +71,12 @@ public struct SessionState: Codable, Sendable {
     public var name: String?
     public var columns: [ColumnState]
     public var focusedColumnIndex: Int
-    /// Horizontal scroll offset (in points) at the time of capture.
-    public var scrollX: Double
+    /// Scroll position at the time of capture. `Optional` because a
+    /// session.json from before anchors existed has a point offset
+    /// instead, which no longer means anything once the columns are laid
+    /// out against a different window; such a workspace starts with its
+    /// focused column brought into view.
+    public var scrollAnchor: ScrollAnchor? = nil
   }
 
   public struct ColumnState: Codable, Sendable {
@@ -253,4 +257,26 @@ public struct SessionState: Codable, Sendable {
       )
     }
   }
+}
+
+/// Where a workspace's strip is scrolled to, held against a column rather
+/// than as a point offset into the strip, so it still points at the same
+/// place after the columns have been laid out at other widths or some
+/// have come and gone.
+///
+/// Not a fraction of the column: the edge of the visible band usually
+/// rests on the gap before a column rather than inside it (a column is
+/// framed with a gutter beside it), and a share of the column's width
+/// would drift that gutter every time the width changed.
+public struct ScrollAnchor: Codable, Sendable, Equatable {
+  /// The first column whose trailing edge is past the band's leading edge.
+  public var columnId: String
+  /// From that column's leading edge to the band's leading edge. Negative
+  /// when the band starts in the gap before the column.
+  public var offset: Double
+  /// Whether the focused column was wholly inside the band. Only then is
+  /// it brought back inside once widths have moved: focus does not follow
+  /// a horizontal scroll, and a workspace left looking somewhere else
+  /// comes back looking there.
+  public var focusSeated: Bool
 }

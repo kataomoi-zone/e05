@@ -243,3 +243,56 @@ struct ColumnScrollTargetTests {
     }
   }
 }
+
+@Suite("PaneContainerViewController scroll anchor")
+struct ScrollAnchorTests {
+  /// Three 400pt columns behind a 6pt perimeter, with 6pt handles.
+  private let columns: [(id: String, frame: CGRect)] = [
+    ("a", CGRect(x: 6, y: 0, width: 400, height: 100)),
+    ("b", CGRect(x: 412, y: 0, width: 400, height: 100)),
+    ("c", CGRect(x: 818, y: 0, width: 400, height: 100)),
+  ]
+
+  private func anchor(bandMinX: CGFloat, focused: Int = 1) -> ScrollAnchor? {
+    PaneContainerViewController.scrollAnchor(
+      columns: columns, focusedIndex: focused, bandMinX: bandMinX, bandMaxX: bandMinX + 600)
+  }
+
+  @Test("the band starting in the gap anchors to the column after it")
+  func gapAnchorsToNextColumn() {
+    #expect(anchor(bandMinX: 408) == ScrollAnchor(columnId: "b", offset: -4, focusSeated: true))
+  }
+
+  @Test("the band starting inside a column anchors to that column")
+  func insideAnchorsToColumn() {
+    #expect(anchor(bandMinX: 106)?.columnId == "a")
+    #expect(anchor(bandMinX: 106)?.offset == 100)
+  }
+
+  @Test("a focused column past the band is not seated")
+  func focusOutsideBand() {
+    #expect(anchor(bandMinX: 0, focused: 2)?.focusSeated == false)
+    #expect(anchor(bandMinX: 0, focused: 0)?.focusSeated == true)
+  }
+
+  @Test("no columns, no anchor")
+  func empty() {
+    #expect(
+      PaneContainerViewController.scrollAnchor(
+        columns: [], focusedIndex: 0, bandMinX: 0, bandMaxX: 600) == nil)
+  }
+
+  @Test("the band comes back the same distance from its column after a resize")
+  func resolvesAgainstMovedColumn() {
+    let a = ScrollAnchor(columnId: "b", offset: -4, focusSeated: true)
+    let moved = CGRect(x: 600, y: 0, width: 300, height: 100)
+    #expect(PaneContainerViewController.bandMinX(for: a, columnFrame: moved) == 596)
+  }
+
+  @Test("an offset past a column that narrowed is held to the column")
+  func offsetClampsToWidth() {
+    let a = ScrollAnchor(columnId: "b", offset: 350, focusSeated: false)
+    let narrowed = CGRect(x: 412, y: 0, width: 320, height: 100)
+    #expect(PaneContainerViewController.bandMinX(for: a, columnFrame: narrowed) == 732)
+  }
+}

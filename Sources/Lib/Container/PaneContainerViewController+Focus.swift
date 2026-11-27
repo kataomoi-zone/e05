@@ -1088,7 +1088,7 @@ extension PaneContainerViewController {
     // because it dispatches onto a later run-loop tick, leaving the
     // viewport at column 0 — the "focus restored briefly, then forced
     // to leftmost" startup symptom. Dropping the AppKit-driven change
-    // here keeps the saved scrollX intact; viewDidAppear's
+    // here keeps the saved scroll position intact; viewDidAppear's
     // `pendingInitialFocus` re-apply restores focus cleanly.
     if pendingInitialFocus != nil {
       logger.debug("handleFocusChange skipped: pending initial focus")
@@ -1140,7 +1140,7 @@ extension PaneContainerViewController {
             //
             // restoreFocusInCurrentWorkspace calls setFocus
             // with scroll=false so the workspace's saved
-            // scrollX is preserved on normal Ctrl+Tab. For
+            // scroll position is preserved on normal Ctrl+Tab. For
             // cross-WS pane focus we *do* want to scroll to
             // the target column once the slide finishes, so
             // kick scrollToColumn from the completion handler.

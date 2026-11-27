@@ -26,9 +26,12 @@ public final class WorkspaceModel {
   public var columns: [ColumnModel] = []
   public var focusedColumnIndex: Int = 0
 
-  /// Last-known horizontal scroll offset. Restored on switch so switching
-  /// back lands the user where they were, not at the focused column.
-  public var scrollX: CGFloat = 0
+  /// Where the strip was scrolled to when the workspace was last left,
+  /// saved or put under the pane map. Showing it again puts the strip back
+  /// there, so switching back lands the user where they were, not at the
+  /// focused column. Only read while the workspace is out of sight: on
+  /// screen, the clip view's origin is the position.
+  public var scrollAnchor: ScrollAnchor?
 
   /// Marks this workspace as private — disables history recording,
   /// closed-pane undo, and session persistence; uses an ephemeral

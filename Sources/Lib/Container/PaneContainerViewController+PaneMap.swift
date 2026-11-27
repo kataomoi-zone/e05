@@ -238,10 +238,10 @@ extension PaneContainerViewController {
     // workspace switch drops them for the same reason.
     dismissAllFindSessions(in: currentWorkspace)
     focused.urlBar.dismissSuggestionDropdown()
-    // The live origin is about to become the map's; park the logical one
-    // on the model, which is where closing reads it back from and what a
-    // session save while the map is open will write out.
-    currentWorkspace.scrollX = scrollView.contentView.bounds.origin.x - hoverPeekScrollCompensation
+    // The live origin is about to become the map's; park the anchor on the
+    // model, which is where closing reads it back from and what a session
+    // save while the map is open will write out.
+    noteScrollAnchor(of: currentWorkspaceVC)
 
     let shield = PaneMapShieldView(frame: view.bounds)
     shield.autoresizingMask = [.width, .height]
@@ -361,15 +361,12 @@ extension PaneContainerViewController {
         i == focusedWorkspaceIndex ? 0 : (i < focusedWorkspaceIndex ? -h : h)
     }
     for vc in workspaceVCs { applyLeadingInset(in: vc) }
-    // Restore the scroll offsets only once the rows are back to the
-    // window's width — a clip view wider than its document clamps
-    // whatever it is handed.
+    // Only once the rows are back to the window's width — a clip view
+    // wider than its document clamps whatever it is handed. Every row:
+    // the hidden ones are resolved again when shown, but until then their
+    // origins are the map's.
     view.layoutSubtreeIfNeeded()
-    for vc in workspaceVCs {
-      vc.scrollView.contentView.setBoundsOrigin(
-        NSPoint(x: vc.workspace.scrollX + hoverPeekScrollCompensation, y: 0))
-      vc.scrollView.reflectScrolledClipView(vc.scrollView.contentView)
-    }
+    for vc in workspaceVCs { resolveScroll(in: vc) }
     logger.info("close")
   }
 

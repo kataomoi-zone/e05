@@ -64,16 +64,13 @@ public final class PaneContainerViewController: NSViewController {
   /// so `applySidebarLayout` can dispatch the *delta* to each
   /// scroll view rather than recompute absolute offsets.
   ///
-  /// `WorkspaceModel.scrollX` is stored in *logical* coordinates —
-  /// i.e. the value the user perceives as their scroll position,
-  /// independent of the active sidebar state. Save sites subtract
-  /// this compensation (`live - compensation = logical`) and restore
-  /// sites add it back (`logical + compensation = live`). The
-  /// invariant `live bounds.origin.x = ws.scrollX + compensation`
-  /// holds for every workspace VC at all times: `applySidebarLayout`
-  /// dispatches the delta to *every* VC's live origin so non-current
-  /// workspaces stay in sync with the new compensation, and a save
-  /// of any one VC always recovers the same logical scrollX.
+  /// Scroll positions are reasoned about in *logical* coordinates —
+  /// the position the user perceives, independent of the active
+  /// sidebar state. Reading sites subtract this compensation
+  /// (`live - compensation = logical`) and writing sites add it back
+  /// (`logical + compensation = live`); `applySidebarLayout` dispatches
+  /// the delta to *every* VC's live origin so the invariant holds for
+  /// each of them.
   var hoverPeekScrollCompensation: CGFloat = 0
 
   /// A focused start or blank pane whose URL field waits for the strip
@@ -802,17 +799,8 @@ public final class PaneContainerViewController: NSViewController {
     // pinned-column reserve so a session-restored pin isn't dropped
     // when its view is seated.
     applyLeadingInset(in: vc)
-    // Seed the live scroll origin from the workspace's logical
-    // `scrollX` plus the active hover-peek compensation, so the
-    // invariant `live bounds.origin.x = ws.scrollX + compensation`
-    // holds from the moment the VC enters the hierarchy. Used by
-    // both `createWorkspace` (scrollX = 0, compensation possibly
-    // non-zero while peeking) and `restoreSession` (scrollX = saved
-    // logical, compensation = 0 since peek isn't restored).
-    let initialOriginX = vc.workspace.scrollX + hoverPeekScrollCompensation
-    if initialOriginX != 0 {
-      vc.scrollView.contentView.setBoundsOrigin(NSPoint(x: initialOriginX, y: 0))
-    }
+    // No scroll origin: `resolveScroll(in:)` sets it once the workspace
+    // is shown and laid out.
 
     logger.debug(
       "installWorkspaceView wsId=\(String(describing: vc.workspace.id), privacy: .public) current=\(makeCurrent ? "yes" : "no", privacy: .public) topConstant=\(initialConstant) bounds.h=\(self.view.bounds.height) hidden=\(wv.isHidden ? "yes" : "no", privacy: .public)"
@@ -876,8 +864,9 @@ public final class PaneContainerViewController: NSViewController {
   /// Doubles as a cold-restore latch: while non-nil, `handleFocusChange`
   /// drops AppKit-driven focus changes so the `_setUpFirstResponder`
   /// cascade can't schedule a `scrollToColumn(at: 0)` that would clobber
-  /// the saved scrollX. Cleared in `viewDidAppear` immediately before
-  /// re-applying the snapshotted focus.
+  /// the saved scroll position, and `noteScrollAnchor(of:)` leaves the
+  /// anchor read from the session alone. Cleared in `viewDidAppear`
+  /// immediately before re-applying the snapshotted focus.
   var pendingInitialFocus: (workspaceIndex: Int, columnIndex: Int, paneIndex: Int)?
 
   public override func viewDidAppear() {
@@ -924,45 +913,11 @@ public final class PaneContainerViewController: NSViewController {
         if focusedWorkspaceIndex == target.workspaceIndex {
           setFocus(columnIndex: target.columnIndex, paneIndex: target.paneIndex, scroll: false)
         }
-        // Re-apply scrollX now that the stackView actually has a
-        // content size. The viewDidLoad-time `restoreScroll` call
-        // ran when stackView.width was 0, so NSClipView clamped the
-        // requested offset to 0. Re-applying here with the saved
-        // `workspace.scrollX` puts the viewport where it was saved.
-        restoreScroll(in: currentWorkspace)
-        logger.info("viewDidAppear restoreScroll x=\(self.currentWorkspace.scrollX)")
-
-        // The saved `scrollX` lives in document-view coordinates and
-        // doesn't know about the current `contentInsets.left` — a
-        // session that was saved with the sidebar unpinned and is
-        // now restored with it pinned (or vice versa) puts the
-        // focused column behind the sidebar. Snap to a centred
-        // origin (via `computeScrollTargetX`, which honours the
-        // inset) when the focused column ended up outside the
-        // user-visible region. `documentVisibleRect` reports the
-        // full clip-view rect including the sidebar inset, so
-        // shrink it to the post-inset visible band before testing
-        // — otherwise a column hidden under the sidebar still
-        // tests as `contains == true` and the snap is skipped.
-        // Direct `setBoundsOrigin` matches the immediate-snap idiom
-        // the rest of `restoreScroll` uses instead of triggering
-        // an entrance tween.
-        let insets = scrollView.contentInsets
-        var trueVisible = scrollView.documentVisibleRect
-        trueVisible.origin.x += insets.left
-        trueVisible.size.width -= insets.left + insets.right
-        if let focused = columns[safe: focusedColumnIndex],
-          !trueVisible.contains(focused.containerView.frame),
-          let targetX = computeScrollTargetX(for: focused, mode: .center)
-        {
-          // `computeScrollTargetX` returns a logical origin; add the live
-          // peek compensation like every other apply site. It is zero here
-          // (viewDidAppear can't be in `.hoverPeek` — peek is edge-hover
-          // driven), but matching the convention keeps the logical/live
-          // split uniform rather than depending on that fact implicitly.
-          scrollView.contentView.setBoundsOrigin(
-            NSPoint(x: targetX + hoverPeekScrollCompensation, y: 0))
-        }
+        // Now that the strip has a width to scroll. The anchor is
+        // measured from the leading edge of the visible band, so a
+        // sidebar pinned now but not at save time (or the other way
+        // round) still leaves the columns where they were, not under it.
+        resolveScroll(in: currentWorkspaceVC)
       }
     }
   }

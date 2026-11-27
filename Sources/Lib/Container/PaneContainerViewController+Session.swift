@@ -15,20 +15,10 @@ extension PaneContainerViewController {
   /// clean-quit path turns it on, so a restart replays the history a
   /// crash would have dropped.
   public func captureSession(captureScrollback: Bool = false) -> SessionState {
-    // Snapshot the live scroll offset onto the current workspace so
+    // Snapshot the live scroll position onto the current workspace so
     // it's included in the save. Other workspaces already have their
-    // scrollX recorded when they were last switched away from.
-    // `scrollX` is logical (state-independent), so subtract the
-    // active hover-peek compensation — otherwise a save while peek
-    // is open would persist a 260pt shift that the next launch
-    // (which never restores `.hoverPeek`) couldn't undo.
-    // The pane map parks each row at its leading edge, so while it is
-    // open the live origin is the map's, not the user's. It writes the
-    // logical offset to the model when it opens; leave that alone.
-    if !isPaneMapOpen {
-      currentWorkspace.scrollX =
-        scrollView.contentView.bounds.origin.x - hoverPeekScrollCompensation
-    }
+    // anchor recorded from when they were last switched away from.
+    noteScrollAnchor(of: currentWorkspaceVC)
 
     // Drop private workspaces from the snapshot: they're explicitly
     // ephemeral and persisting their URLs would defeat the mode.
@@ -192,7 +182,7 @@ extension PaneContainerViewController {
       name: ws.name,
       columns: columnStates,
       focusedColumnIndex: clampedColFocus,
-      scrollX: Double(ws.scrollX)
+      scrollAnchor: ws.scrollAnchor
     )
   }
 
@@ -377,7 +367,6 @@ extension PaneContainerViewController {
     for (i, vc) in workspaceVCs.enumerated() where i != focusedWorkspaceIndex {
       vc.view.isHidden = true
     }
-    restoreScroll(in: currentWorkspace)
   }
 
   /// Rebuild the workspace `wsState` describes and insert it at `index`,
@@ -398,7 +387,7 @@ extension PaneContainerViewController {
     let wsId = wsState.id.map(ULID.init) ?? ULID()
     let ws = WorkspaceModel(id: wsId)
     ws.name = wsState.name
-    ws.scrollX = CGFloat(wsState.scrollX)
+    ws.scrollAnchor = wsState.scrollAnchor
     let vc = WorkspaceViewController(workspace: ws)
     addChild(vc)
     workspaces.insert(ws, at: index)

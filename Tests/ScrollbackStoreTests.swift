@@ -321,7 +321,7 @@ struct ScrollbackStorePruneTests {
               SessionState.ColumnState(
                 panes: [pane], focusedPaneIndex: 0, width: 500, heightRatios: [])
             ],
-            focusedColumnIndex: 0, scrollX: 0)
+            focusedColumnIndex: 0)
         ],
         focusedWorkspaceIndex: 0)
 

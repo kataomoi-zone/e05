@@ -11,7 +11,7 @@ struct WorkspaceTests {
     let ws = WorkspaceModel()
     #expect(ws.columns.isEmpty)
     #expect(ws.focusedColumnIndex == 0)
-    #expect(ws.scrollX == 0)
+    #expect(ws.scrollAnchor == nil)
   }
 
   @Test("WorkspaceModel instances get unique ids")

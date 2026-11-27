@@ -95,7 +95,7 @@ extension PaneContainerViewController {
     focusedPane?.urlBar.dismissSuggestionDropdown()
 
     let outgoing = currentWorkspace
-    outgoing.scrollX = scrollView.contentView.bounds.origin.x - hoverPeekScrollCompensation
+    noteScrollAnchor(of: currentWorkspaceVC)
     preserveSurfaces(in: outgoing)
 
     clearAllFocusBorders(in: outgoing)
@@ -105,7 +105,6 @@ extension PaneContainerViewController {
     let toVC = workspaceVCs[index]
     let resolvedSlidingUp = slidingUp ?? (index > focusedWorkspaceIndex)
     focusedWorkspaceIndex = index
-    restoreScroll(in: currentWorkspace)
     showToast(workspaces[index].displayName(at: index))
     animateSlide(fromVC: fromVC, toVC: toVC, slidingUp: resolvedSlidingUp, duration: duration) {
       [weak self] in
@@ -166,6 +165,7 @@ extension PaneContainerViewController {
       workspaceSlide = nil
       previous?.snap()
       isAnimatingWorkspaceSwitch = false
+      resolveScroll(in: toVC)
       completion?()
       previous?.cleanUp()
       cleanUp?()
@@ -221,6 +221,9 @@ extension PaneContainerViewController {
     // below has a visible view to interpolate. `layoutSubtreeIfNeeded`
     // commits the start-frame layout before the animator kicks in.
     toTop.constant = slidingUp ? h : -h
+    // Every path onto a workspace comes through here, naming the one it
+    // shows; while it was out of sight its anchor was the position.
+    resolveScroll(in: toVC)
     toVC.view.isHidden = false
     // Resync every terminal surface on the incoming workspace.
     // `syncMetrics` skips forwarding to ghostty while the view's
@@ -359,7 +362,7 @@ extension PaneContainerViewController {
     focusedPane?.urlBar.dismissSuggestionDropdown()
 
     let outgoing = currentWorkspace
-    outgoing.scrollX = scrollView.contentView.bounds.origin.x - hoverPeekScrollCompensation
+    noteScrollAnchor(of: currentWorkspaceVC)
     preserveSurfaces(in: outgoing)
     clearAllFocusBorders(in: outgoing)
 
@@ -513,7 +516,6 @@ extension PaneContainerViewController {
     // Direction: closing index 0 contracts toward top (slide up). Any
     // higher index slides down, revealing what was above it.
     let slidingUp = closingIndex == 0
-    restoreScroll(in: currentWorkspace)
     // The last-workspace branch above already returned, so this
     // toast only fires when there's a remaining workspace to land on.
     showToast("Close Workspace")
@@ -606,12 +608,9 @@ extension PaneContainerViewController {
     guard !workspace.isPrivate,
       let index = workspaces.firstIndex(where: { $0 === workspace })
     else { return }
-    // Other workspaces recorded their offset when they were switched
-    // away from; see `captureSession` for why the peek compensation
-    // and the pane map are accounted for.
-    if workspace === currentWorkspace, !isPaneMapOpen {
-      workspace.scrollX = scrollView.contentView.bounds.origin.x - hoverPeekScrollCompensation
-    }
+    // Other workspaces recorded their anchor when they were switched
+    // away from.
+    if workspace === currentWorkspace { noteScrollAnchor(of: currentWorkspaceVC) }
     guard
       let state = captureWorkspaceState(
         workspace,
@@ -645,7 +644,7 @@ extension PaneContainerViewController {
     focusedPane?.urlBar.dismissSuggestionDropdown()
 
     let outgoing = currentWorkspace
-    outgoing.scrollX = scrollView.contentView.bounds.origin.x - hoverPeekScrollCompensation
+    noteScrollAnchor(of: currentWorkspaceVC)
     preserveSurfaces(in: outgoing)
     clearAllFocusBorders(in: outgoing)
     let fromVC = currentWorkspaceVC
@@ -657,13 +656,9 @@ extension PaneContainerViewController {
     let insertIndex =
       closed.previousId.flatMap { id in workspaces.firstIndex { $0.id == id } }.map { $0 + 1 }
       ?? min(closed.index, workspaces.count)
-    let workspace = buildWorkspace(from: state, at: insertIndex, livePane: livePane)
+    buildWorkspace(from: state, at: insertIndex, livePane: livePane)
     let toVC = workspaceVCs[insertIndex]
     installWorkspaceView(toVC, makeCurrent: false)
-    // Laid out first so the clip view knows the columns' extent;
-    // before that it clamps the saved offset back to zero.
-    view.layoutSubtreeIfNeeded()
-    restoreScroll(in: workspace)
     showToast("Reopen Closed Workspace")
 
     // Same spatial convention as `createWorkspace`.
@@ -805,7 +800,7 @@ extension PaneContainerViewController {
     // don't crash with an out-of-range subscript; the *original*
     // index is still the right signal for downstream "was the
     // source currently visible?" branching (slide animation,
-    // scrollX snapshot).
+    // scroll anchor).
     let originalFocusedIndex = focusedWorkspaceIndex
     // Dismissals only matter for the currently-visible workspace.
     // For a sidebar drag where the dragged pane sits in a background
@@ -834,12 +829,11 @@ extension PaneContainerViewController {
       return
     }
 
-    // Snapshot the live scroll offset only when source is currently
-    // visible — for a background source the persisted `scrollX` is
-    // already accurate (last switch away captured it).
+    // Before the column comes out, while its frames are the ones the
+    // origin was scrolled against. Only when source is currently visible:
+    // a background source's anchor was recorded when it was left.
     if sourceIndex == originalFocusedIndex {
-      sourceWs.scrollX =
-        sourceVC.scrollView.contentView.bounds.origin.x - hoverPeekScrollCompensation
+      noteScrollAnchor(of: sourceVC)
     }
     preserveSurfaces(in: sourceWs)
 
@@ -993,7 +987,6 @@ extension PaneContainerViewController {
       // run the slide animation that palette / IPC `Move Pane`
       // actions use, then shift focus over to the new pane.
       focusedWorkspaceIndex = adjustedTarget
-      restoreScroll(in: currentWorkspace)
       showToast(toastLabel)
       // Direction uses pre-adjustment target vs. sourceIndex — stable even
       // when source was destroyed (its removal doesn't change this comparison).
@@ -1024,9 +1017,8 @@ extension PaneContainerViewController {
       // off-screen source onto the visible workspace and back would
       // blank the pane area, and the user's view isn't changing
       // workspaces anyway. Keep focus on whatever workspace was
-      // already current. `restoreScroll` is intentionally skipped
-      // here: the visible workspace's live scroll offset is already
-      // the authoritative state.
+      // already current, and with it the visible workspace's live
+      // scroll offset, which is the authoritative state.
       if sourceDestroyed {
         sourceVC.view.removeFromSuperview()
         sourceVC.removeFromParent()
@@ -1106,8 +1098,7 @@ extension PaneContainerViewController {
       return
     }
     if sourceIndex == originalFocusedIndex {
-      sourceWs.scrollX =
-        sourceVC.scrollView.contentView.bounds.origin.x - hoverPeekScrollCompensation
+      noteScrollAnchor(of: sourceVC)
     }
     preserveSurfaces(in: sourceWs)
     clearAllFocusBorders(in: sourceWs)
@@ -1181,7 +1172,6 @@ extension PaneContainerViewController {
     let paneIndex = column.focusedPaneIndex
     if sourceIndex == originalFocusedIndex, !isSameWs {
       focusedWorkspaceIndex = adjustedTarget
-      restoreScroll(in: currentWorkspace)
       showToast(toastLabel)
       let slidingUp = target > sourceIndex
       animateSlide(
@@ -1356,9 +1346,7 @@ extension PaneContainerViewController {
     if sourceWasCurrent {
       dismissAllFindSessions(in: sourceWs)
       focusedPane?.urlBar.dismissSuggestionDropdown()
-      sourceWs.scrollX =
-        sourceVC.scrollView.contentView.bounds.origin.x
-        - hoverPeekScrollCompensation
+      noteScrollAnchor(of: sourceVC)
     }
     preserveSurfaces(in: sourceWs)
     if targetWs.id != sourceWs.id {
@@ -1453,7 +1441,6 @@ extension PaneContainerViewController {
       // animation so the user's viewport visibly travels to the
       // destination workspace, and defer the VC tear-down to the
       // completion handler so the from-side stays paintable.
-      restoreScroll(in: currentWorkspace)
       showToast(toastLabel)
       let slidingUp = targetWsIndex > sourceWsIndex
       animateSlide(
@@ -1508,9 +1495,9 @@ extension PaneContainerViewController {
   }
 
   /// Restore focus to the current workspace's remembered pane position,
-  /// clamping indices in case columns/panes were removed. Callers are
-  /// expected to follow up with `restoreScroll(in:)` — scrolling is
-  /// suppressed here so the workspace's saved offset isn't clobbered.
+  /// clamping indices in case columns/panes were removed. Scrolling is
+  /// suppressed so the position ``resolveScroll(in:)`` put the strip at
+  /// isn't clobbered.
   func restoreFocusInCurrentWorkspace() {
     let ws = currentWorkspace
     logger.debug(
@@ -1554,14 +1541,113 @@ extension PaneContainerViewController {
     }
   }
 
-  /// Restore the workspace's saved horizontal scroll position. Called
-  /// after `restoreFocusInCurrentWorkspace` to override the default
-  /// "scroll-to-focused-column" behavior — we want switching back to
-  /// land the user exactly where they left off. `scrollX` is stored
-  /// in logical coordinates; the live `bounds.origin.x` always
-  /// includes the active hover-peek compensation on top.
-  func restoreScroll(in workspace: WorkspaceModel) {
-    let liveX = workspace.scrollX + hoverPeekScrollCompensation
-    scrollView.contentView.setBoundsOrigin(NSPoint(x: liveX, y: 0))
+  // MARK: - Scroll anchor
+
+  /// The band of `vc`'s document the columns are framed in, in logical
+  /// coordinates: the hover-peek compensation stripped and, during a peek,
+  /// the insets it brings ignored, as ``computeScrollTargetX(for:mode:in:)``
+  /// reads them.
+  private func logicalBand(in vc: WorkspaceViewController) -> (
+    minX: CGFloat, maxX: CGFloat, insetLeft: CGFloat
+  ) {
+    let comp = hoverPeekScrollCompensation
+    let insets = vc.scrollView.contentInsets
+    let insetLeft = comp != 0 ? 0 : insets.left
+    let insetRight = comp != 0 ? 0 : insets.right
+    let clip = vc.scrollView.contentView.bounds
+    let minX = clip.origin.x - comp + insetLeft
+    return (minX, minX + clip.width - insetLeft - insetRight, insetLeft)
+  }
+
+  /// Record where `vc`'s strip is scrolled to on its workspace, before it is
+  /// left, saved, or its columns move.
+  ///
+  /// Left as it was while the pane map is open (its rows are scrolled to
+  /// the map's ends, not the user's, and opening it recorded the real one)
+  /// and before the restored window first appears (nothing is laid out yet,
+  /// and the anchor is still the one read from the session).
+  func noteScrollAnchor(of vc: WorkspaceViewController) {
+    guard !isPaneMapOpen, pendingInitialFocus == nil,
+      vc.scrollView.contentView.bounds.width > 0
+    else { return }
+    let band = logicalBand(in: vc)
+    // A pinned column sits in the overlay, its frame not in the strip's
+    // coordinates, and it is on screen wherever the strip is scrolled.
+    let workspace = vc.workspace
+    let strip = workspace.columns.filter { !$0.isPinned }
+    let focused = workspace.columns[safe: workspace.focusedColumnIndex]
+    guard
+      let anchor = Self.scrollAnchor(
+        columns: strip.map { ($0.id.string, $0.containerView.frame) },
+        focusedIndex: strip.firstIndex { $0 === focused } ?? -1,
+        bandMinX: band.minX, bandMaxX: band.maxX)
+    else { return }
+    workspace.scrollAnchor = anchor
+  }
+
+  /// The anchor for a strip whose visible band runs from `bandMinX` to
+  /// `bandMaxX`, or nil for a strip with no columns.
+  nonisolated static func scrollAnchor(
+    columns: [(id: String, frame: CGRect)], focusedIndex: Int,
+    bandMinX: CGFloat, bandMaxX: CGFloat
+  ) -> ScrollAnchor? {
+    guard let column = columns.first(where: { $0.frame.maxX > bandMinX }) ?? columns.last
+    else { return nil }
+    // A pixel of slack: a column framed flush against an edge can sit a
+    // rounding error past it.
+    let seated =
+      columns[safe: focusedIndex].map {
+        $0.frame.minX >= bandMinX - 1 && $0.frame.maxX <= bandMaxX + 1
+      } ?? false
+    return ScrollAnchor(
+      columnId: column.id, offset: Double(bandMinX - column.frame.minX), focusSeated: seated)
+  }
+
+  /// Where the visible band starts for `anchor`, now that its column lies
+  /// at `columnFrame`. An offset past the column's end, left by a column
+  /// that has since narrowed, is held to the column.
+  nonisolated static func bandMinX(for anchor: ScrollAnchor, columnFrame: CGRect) -> CGFloat {
+    columnFrame.minX + min(CGFloat(anchor.offset), columnFrame.width)
+  }
+
+  /// Scroll `vc`'s strip to where its workspace's anchor says, against the
+  /// layout it has now. Runs as a workspace comes into view, which is where
+  /// the anchor stops being the position and the clip view's origin takes
+  /// over.
+  ///
+  /// The anchor's column may have gone while the workspace was out of
+  /// sight, and a session from before anchors has none: either way the
+  /// strip starts at its leading end with the focused column brought into
+  /// view.
+  func resolveScroll(in vc: WorkspaceViewController) {
+    // Nothing to measure against before the window has a width.
+    guard view.bounds.width > 0 else { return }
+    vc.view.layoutSubtreeIfNeeded()
+    let workspace = vc.workspace
+    let clip = vc.scrollView.contentView
+    let comp = hoverPeekScrollCompensation
+    let insetLeft = logicalBand(in: vc).insetLeft
+    // A pinned column is on screen wherever the strip rests.
+    let focused = workspace.columns[safe: workspace.focusedColumnIndex].flatMap {
+      $0.isPinned ? nil : $0
+    }
+    var mode: ColumnScrollMode? = .frameIn
+    if let anchor = workspace.scrollAnchor,
+      let column = workspace.columns.first(where: {
+        $0.id.string == anchor.columnId && !$0.isPinned
+      })
+    {
+      let bandMinX = Self.bandMinX(for: anchor, columnFrame: column.containerView.frame)
+      clip.setBoundsOrigin(NSPoint(x: bandMinX - insetLeft + comp, y: 0))
+      mode = anchor.focusSeated ? .settle : nil
+    } else {
+      clip.setBoundsOrigin(NSPoint(x: -insetLeft + comp, y: 0))
+    }
+    if let mode, let focused,
+      let logicalX = computeScrollTargetX(for: focused, mode: mode, in: vc)
+    {
+      clip.setBoundsOrigin(NSPoint(x: logicalX + comp, y: 0))
+    }
+    vc.scrollView.reflectScrolledClipView(clip)
   }
 }
