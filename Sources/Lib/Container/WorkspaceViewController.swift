@@ -26,6 +26,16 @@ public final class WorkspaceViewController: NSViewController {
   /// move together when the user picks a different ``PaneGapPreset``.
   static var outerMargin: CGFloat { PaneResizeHandle.handleSize }
 
+  /// The perimeter around the column strip, on every side but the
+  /// trailing one: there the last column's own resize handle is the
+  /// margin. Each column pays for the one handle after it (see
+  /// ``PaneContainerViewController/columnWidth(fraction:baseWidth:perimeter:handle:scale:)``),
+  /// so a trailing perimeter on top of that handle would push a tiled
+  /// strip a gap wider than the window.
+  static var stripEdgeInsets: NSEdgeInsets {
+    NSEdgeInsets(top: outerMargin, left: outerMargin, bottom: outerMargin, right: 0)
+  }
+
   public let workspace: WorkspaceModel
   let scrollView = OverlayScrollView()
   let stackView = NSStackView()
@@ -98,14 +108,8 @@ public final class WorkspaceViewController: NSViewController {
     stackView.detachesHiddenViews = false
     // Outer margin around the column strip so panes don't touch the
     // window edges (and the sidebar's right edge while pinned). See
-    // `outerMargin` for the rationale and the column-height pin
-    // adjustment that this inset depends on.
-    stackView.edgeInsets = NSEdgeInsets(
-      top: Self.outerMargin,
-      left: Self.outerMargin,
-      bottom: Self.outerMargin,
-      right: Self.outerMargin
-    )
+    // `outerMargin` for the column-height pin this inset depends on.
+    stackView.edgeInsets = Self.stripEdgeInsets
 
     scrollView.documentView = stackView
     scrollView.translatesAutoresizingMaskIntoConstraints = false

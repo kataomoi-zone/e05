@@ -91,9 +91,7 @@ extension PaneContainerViewController {
     let perimeter = WorkspaceViewController.outerMargin
 
     for vc in workspaceVCs {
-      vc.stackView.edgeInsets = NSEdgeInsets(
-        top: perimeter, left: perimeter, bottom: perimeter, right: perimeter
-      )
+      vc.stackView.edgeInsets = WorkspaceViewController.stripEdgeInsets
       for case let handle as PaneResizeHandle in vc.stackView.arrangedSubviews {
         handle.sizeConstraint?.constant = gap
       }

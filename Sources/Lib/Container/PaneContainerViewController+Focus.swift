@@ -359,37 +359,6 @@ extension PaneContainerViewController {
     case .points(let p):
       constraint.constant = p
     case .fraction(let f):
-      // `.fraction` is the column's share of the workspace's content
-      // area: the visible region (`effectiveVisibleWidth` strips the
-      // pinned-sidebar inset) minus the workspace stack's
-      // `outerMargin` perimeter on each side. The naive formula
-      // `usableWidth * f` looks right for a single column but
-      // overflows by handle width for every extra column at the same
-      // fraction — two `.fraction(0.5)` panes at `usableWidth/2`
-      // each plus a resize handle between them and a perimeter on
-      // each side end up `handle` wider than the visible region, and
-      // the right pane gets clipped past the workspace edge.
-      //
-      // Correct tiling for N adjacent columns at fraction `f = 1/N`:
-      //     col*N + handle*(N-1) + 2*perimeter = window
-      //   → col   = usableWidth*f - (1 - f)*handle
-      // so each column "donates" `(1 - f) * handle` of its share to
-      // the (N-1) inter-column gaps. At `f = 1.0` the correction is
-      // 0 and a single 100% column still fills the full content
-      // area; at smaller `f` the donation grows toward `handle`.
-      //
-      // Concrete numbers for a 1000pt window, 6pt perimeter / handle:
-      //   100% → 988pt   (one column, flush inside the perimeter)
-      //   50%  → 491pt   (two columns: 6 + 491 + 6 + 491 + 6 = 1000)
-      //   33%  → 322pt   (three columns: 6 + 322*3 + 6*2 + 6 = 990,
-      //                   ~10pt slack — the Settings UI renders the
-      //                   fraction as an integer percentage, so the
-      //                   default cycle stores `.fraction(0.33)`
-      //                   rather than the exact 1/3 a pixel-perfect
-      //                   tile would need. The visible slack at the
-      //                   right perimeter is the deliberate cost of
-      //                   keeping "33%" addressable from the editor.)
-      //
       // Once committed, the constant stays put. `viewDidLayout`
       // intentionally does NOT re-evaluate `.fraction` — a pane
       // carries live HTML / terminal output, and reflowing those
@@ -402,12 +371,40 @@ extension PaneContainerViewController {
       // laid out, so its scroll view is still zero wide; lay it out
       // first or the guard below skips the preset.
       currentWorkspaceVC.view.layoutSubtreeIfNeeded()
-      let visibleWidth = effectiveVisibleWidth(in: scrollView)
-      let perimeter = WorkspaceViewController.outerMargin
-      let usableWidth = visibleWidth - 2 * perimeter
-      guard usableWidth > 0 else { return }
-      constraint.constant = usableWidth * f - (1 - f) * perimeter
+      guard
+        let width = Self.columnWidth(
+          fraction: f,
+          baseWidth: effectiveVisibleWidth(in: scrollView),
+          perimeter: WorkspaceViewController.outerMargin,
+          handle: PaneResizeHandle.handleSize,
+          scale: view.window?.backingScaleFactor ?? 2)
+      else { return }
+      constraint.constant = width
     }
+  }
+
+  /// The width a column at `fraction` of `baseWidth` asks for.
+  ///
+  /// The strip is the leading perimeter, then each column followed by its
+  /// own resize handle — the last one included, since it stands in for the
+  /// trailing perimeter (``WorkspaceViewController/stripEdgeInsets``). So
+  /// every column pays for exactly one handle, and fractions that add up to
+  /// 1 fill the band whatever their denominators: `2/3 + 1/3` tiles as
+  /// exactly as `1/2 + 1/2`.
+  ///
+  /// The share is floored to a device pixel before the handle comes off. A
+  /// third is rarely a whole point, and a strip even a fraction of a point
+  /// wider than the band would scroll, which also changes what a handle's
+  /// leading-edge drag is offered (``columnResizeTarget(grippedBy:)``).
+  ///
+  /// Returns nil when there is no band to share (a view not laid out yet).
+  nonisolated static func columnWidth(
+    fraction: CGFloat, baseWidth: CGFloat, perimeter: CGFloat, handle: CGFloat,
+    scale: CGFloat
+  ) -> CGFloat? {
+    let usable = baseWidth - perimeter
+    guard usable > 0, scale > 0 else { return nil }
+    return (fraction * usable * scale).rounded(.down) / scale - handle
   }
 
   // MARK: - Column Reorder
