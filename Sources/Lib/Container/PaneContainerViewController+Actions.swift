@@ -520,6 +520,16 @@ extension PaneContainerViewController {
           return (true, "Update Available — \(version)")
         }
       ),
+      // For the palette and `e05 action`. ⌘Q stays on the App menu's own
+      // `terminate(_:)` item, which answers whichever window is key; the
+      // registry's menu items grey out while a panel like Settings is.
+      Action(
+        id: "app_quit",
+        title: "Quit e05",
+        // On the next tick so a caller over the control socket gets its
+        // reply before the app starts going away.
+        handler: { DispatchQueue.main.async { NSApp.terminate(nil) } }
+      ),
       Action(
         id: "pane_find",
         title: "Find in Page",

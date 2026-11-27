@@ -872,16 +872,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     appMenuItem.submenu = appMenu
     mainMenu.addItem(appMenuItem)
 
-    // Pane menu — built from the Action registry. The `open_settings`
-    // and `check_for_updates` entries are rendered in the App menu
-    // above; skipping them here keeps ⌘, off the Pane menu list while
-    // the underlying actions stay discoverable through the palette and
-    // IPC.
+    // Pane menu — built from the Action registry. The App menu already
+    // shows Settings, Check for Updates and Quit; skipping their actions
+    // here keeps them off the Pane menu list while they stay
+    // discoverable through the palette and IPC.
     let paneMenuItem = NSMenuItem()
     let paneMenu = NSMenu(title: "Pane")
+    let appMenuActionIds: Set = ["open_settings", "check_for_updates", "app_quit"]
 
     for (index, action) in actions.enumerated() {
-      if action.id == "open_settings" || action.id == "check_for_updates" { continue }
+      if appMenuActionIds.contains(action.id) { continue }
       if action.separatorBefore {
         paneMenu.addItem(.separator())
       }
