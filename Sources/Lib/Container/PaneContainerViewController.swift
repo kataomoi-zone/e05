@@ -126,22 +126,15 @@ public final class PaneContainerViewController: NSViewController {
   }
 
   let defaultPaneWidth: CGFloat = 640
-  /// Floor for browser and terminal column widths. Matches the floor
-  /// the two major browsers hard-code for their own windows so a single
-  /// pane stays as usable as a freshly-resized browser window: Brave
-  /// pins `NSWindow.contentMinSize` to 500pt via Chromium's
-  /// `kMainBrowserContentsMinimumWidth`; Zen (Firefox base) pins
-  /// `NSWindow.minSize` to 450pt via the root `min-width` rule. We sit
-  /// on the lower bound because a window manager that tiles panes
-  /// rewards packing density. Folded columns (30pt strip) bypass this
-  /// floor by deactivating the column's `minimumWidthConstraint`;
-  /// cycle-width presets below the floor are clamped — the Settings
-  /// row pre-clamps `.points` entries on commit (so the user sees the
-  /// floor reflected in the field), and Auto Layout still floors
-  /// `.fraction` entries that resolve under the floor at apply time.
-  /// `static` so the Settings UI can read the floor without a VC
+  /// Floor for every column's width. A web page lays itself out down to
+  /// a phone's 320 CSS px, so that is where a pane stops being usable;
+  /// what the pane itself cannot go below is its URL bar, whose buttons
+  /// refuse to compress, and that bar fits in about a third of this.
+  /// Folded columns (30pt strip) bypass it by deactivating the column's
+  /// `minimumWidthConstraint`. A width preset that resolves below the
+  /// floor is clamped by Auto Layout. `static` so the Settings UI can read the floor without a VC
   /// reference.
-  static let minPaneWidth: CGFloat = 450
+  static let minPaneWidth: CGFloat = 320
   /// Slack allowed when asking whether a web view's pinch magnification
   /// is still at its 1.0 baseline. A gesture rarely settles on exactly
   /// 1, so an equality test would read a page as magnified at 1.0000003.

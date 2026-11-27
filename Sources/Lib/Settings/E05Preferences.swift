@@ -109,8 +109,8 @@ public struct E05Preferences: Codable, Equatable, Sendable {
   /// the built-in default (`PaneContainerViewController
   /// .defaultWidthCycle`); an empty list also falls back to the
   /// default with a warning so a hand-edited preferences file does
-  /// not permanently disable the action. Entries below the 450pt
-  /// floor are still kept in cycle order — Auto Layout clamps them
+  /// not permanently disable the action. Entries below the
+  /// `minPaneWidth` floor are still kept in cycle order — Auto Layout clamps them
   /// silently via the column's minimum-width constraint.
   public var widthCyclePresets: [PaneWidthPreset]?
 

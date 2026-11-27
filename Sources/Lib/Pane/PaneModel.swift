@@ -9,7 +9,7 @@ private let logger = Logger(subsystem: LogSubsystem.app, category: "PaneModel")
 ///
 /// `points` is an absolute width in points; `fraction` multiplies the
 /// visible workspace width at the moment the preset applies. Either
-/// case can resolve below the `minPaneWidth` floor (450pt) — Auto
+/// case can resolve below the `minPaneWidth` floor — Auto
 /// Layout silently clamps via the column's `minimumWidthConstraint`
 /// rather than skipping the entry, so cycle ordering stays
 /// deterministic regardless of the window size.
