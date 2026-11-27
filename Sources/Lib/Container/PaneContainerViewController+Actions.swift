@@ -196,18 +196,9 @@ extension PaneContainerViewController {
         },
         separatorBefore: true
       ),
-      // The two double-click gestures on a divider, for when there is no
-      // divider under the pointer to double-click: the columns one needs
-      // none (it works from what is on screen), and the panes one takes
-      // the focused column.
-      Action(
-        id: "tile_visible_columns",
-        title: "Tile Visible Columns",
-        handler: { [weak self] in
-          guard let self, self.tileVisibleColumns() else { return }
-          self.showToast("Tile Visible Columns")
-        }
-      ),
+      // The double-click gesture on a divider between panes, for when there
+      // is no divider under the pointer to double-click: it takes the
+      // focused column.
       Action(
         id: "equalize_pane_heights",
         title: "Equalize Pane Heights",
