@@ -54,7 +54,7 @@ extension PaneContainerViewController {
       workspaces: workspaceStates,
       focusedWorkspaceIndex: rebasedFocusedIndex,
       urlBarVisible: urlBarVisible,
-      sidebarPinned: sidebarVC?.currentState == .pinnedOpen,
+      sidebarPinned: sidebarVC?.wantsPinned ?? false,
       collapsedIds: collapsedIds.isEmpty ? nil : collapsedIds
     )
     // Only meaningful on a capturing pass: skipping it during autosave

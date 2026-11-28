@@ -21,6 +21,16 @@ extension PaneContainerViewController {
     sidebarVC?.isAnimating ?? false
   }
 
+  /// Whether the window is wide enough to pin the sidebar into: its
+  /// minimum content width still left beside the sidebar, so a pinned
+  /// sidebar never leaves the columns less room than the smallest window
+  /// gives them. True before the window is attached, which leaves the
+  /// decision to the first one made against a real width.
+  var allowsPinnedSidebar: Bool {
+    guard let window = view.window else { return true }
+    return view.bounds.width >= window.contentMinSize.width + Self.sidebarWidth
+  }
+
   /// Instantiate the sidebar child VC, the edge hit zone, and the
   /// initial state derived from `initiallyPinned`. Called from
   /// `viewDidLoad` after all workspace VCs are installed, so the

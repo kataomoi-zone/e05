@@ -712,12 +712,19 @@ extension PaneContainerViewController {
         title: "Toggle Sidebar Pin",
         keyEquivalent: "b",
         handler: { [weak self] in
-          self?.sidebarVC?.togglePin()
-          let pinned = self?.sidebarVC?.currentState == .pinnedOpen
-          self?.showToast(pinned ? "Pin Sidebar" : "Unpin Sidebar")
+          guard let self, let sidebar = self.sidebarVC else { return }
+          // On a window too narrow to pin into, ⌘B shows and hides the
+          // sidebar instead, and the pin is left for a wider window.
+          let narrow = !self.allowsPinnedSidebar
+          sidebar.togglePin()
+          if narrow {
+            self.showToast(sidebar.currentState == .hidden ? "Hide Sidebar" : "Show Sidebar")
+          } else {
+            self.showToast(sidebar.wantsPinned ? "Pin Sidebar" : "Unpin Sidebar")
+          }
         },
         validate: { [weak self] in
-          let pinned = self?.sidebarVC?.currentState == .pinnedOpen
+          let pinned = self?.sidebarVC?.wantsPinned ?? false
           return (true, pinned ? "Unpin Sidebar" : "Pin Sidebar")
         }
       ),

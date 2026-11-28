@@ -31,6 +31,9 @@ extension PaneContainerViewController {
       logger.error("setFocus guard: bad paneIndex")
       return
     }
+    // The keyboard is going back to a pane, which is one of the ways a
+    // sidebar opened from the keyboard closes.
+    sidebarVC?.endKeyPeek()
     let previouslyFocused = focusedPane
 
     // Per-pane find bar persistence: pane focus moves no longer

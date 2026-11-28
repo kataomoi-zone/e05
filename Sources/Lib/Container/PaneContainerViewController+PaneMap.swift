@@ -229,6 +229,9 @@ extension PaneContainerViewController {
     // pointer has to be on the sidebar to hold it open, so the first
     // twitch after the map appeared would retract it — and a retract
     // closes the map. Leave the peek to end on its own.
+    // A peek opened from the keyboard stays until it is closed, so close
+    // it here, at once, rather than leave the map unreachable behind it.
+    sidebarVC?.endKeyPeek(animated: false)
     guard !isPaneMapOpen, !isAnimatingWorkspaceSwitch, !isAnimatingSidebar,
       sidebarVC?.currentState != .hoverPeek,
       let rootLayer = view.layer, let focused = focusedPane

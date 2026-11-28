@@ -54,6 +54,23 @@ final class SidebarViewController: NSViewController {
   /// drives the container layout and traffic-light sync.
   private(set) var currentState: SidebarState = .hidden
 
+  /// Whether the user has pinned the sidebar, apart from whether it is
+  /// pinned now: a window too narrow for a pinned sidebar hides it
+  /// without forgetting, and pins it again once widened. What the session
+  /// saves and the pin button, toast and menu title show.
+  private(set) var wantsPinned = false
+
+  /// A peek opened from the keyboard, on a window too narrow to pin into.
+  /// It holds the keyboard and stays open when the pointer leaves, and
+  /// closes on ⌘B again, Esc, a click outside it, or focus going back to
+  /// a pane. Still `.hoverPeek` underneath, so it overlays and insets the
+  /// way a pointer peek does.
+  private(set) var isPeekHeldByKey = false
+  /// Esc and click-outside monitors, installed only while a peek is held
+  /// by the keyboard. `nonisolated(unsafe)` for the deinit, as
+  /// `dragEndMonitor` is.
+  nonisolated(unsafe) private var keyPeekMonitors: [Any] = []
+
   /// Monotonic counter bumped on every scheduled timer. A deferred
   /// hover-in/out closure compares its captured counter against the
   /// live value and no-ops when it has been superseded. Three common
@@ -536,12 +553,21 @@ final class SidebarViewController: NSViewController {
   /// unpin. `.hoverPeek` is promoted to `.pinnedOpen` because the
   /// hover-out delay would yank the content out from under a user who
   /// just asked to see it.
+  ///
+  /// On a window too narrow to pin into, it opens the way ⌘B does there:
+  /// a peek held by the keyboard.
   func openMode(_ mode: SidebarMode) {
-    switch currentState {
-    case .hidden, .hoverPeek:
-      transition(to: .pinnedOpen, animated: true)
-    case .pinnedOpen:
-      break
+    if container?.allowsPinnedSidebar == false {
+      if !isPeekHeldByKey { beginKeyPeek() }
+    } else {
+      switch currentState {
+      case .hidden, .hoverPeek:
+        wantsPinned = true
+        endKeyPeek()
+        transition(to: .pinnedOpen, animated: true)
+      case .pinnedOpen:
+        break
+      }
     }
     setMode(mode)
   }
@@ -581,9 +607,14 @@ final class SidebarViewController: NSViewController {
   /// Applies layout and traffic lights without animation (cold start
   /// should not slide the sidebar into view) and leaves state timers
   /// clean. Called from `PaneContainerViewController.installSidebar`.
+  ///
+  /// The window has no frame yet here, so a pinned sidebar starts pinned
+  /// whatever the width; ``windowWidthDidChange()`` is called once the
+  /// window has appeared.
   func applyInitialState(pinned: Bool) {
+    wantsPinned = pinned
     currentState = pinned ? .pinnedOpen : .hidden
-    overlay.header.isPinned = (currentState == .pinnedOpen)
+    overlay.header.isPinned = wantsPinned
     container?.applySidebarLayout(state: currentState, animated: false, completion: nil)
   }
 
@@ -592,13 +623,99 @@ final class SidebarViewController: NSViewController {
   /// `.pinnedOpen`; from `.pinnedOpen` a toggle sends it to `.hidden`
   /// (the "default" off state). Wired to the ⌘B action and the pin
   /// button.
+  ///
+  /// On a window too narrow to pin into, it opens and closes a peek held
+  /// by the keyboard instead, and the pin the user chose is left as it
+  /// was for when the window is widened.
   func togglePin() {
+    guard container?.allowsPinnedSidebar != false else {
+      if isPeekHeldByKey {
+        endKeyPeek(restoringFocus: true)
+      } else {
+        beginKeyPeek()
+      }
+      return
+    }
     switch currentState {
     case .hidden, .hoverPeek:
+      wantsPinned = true
+      endKeyPeek()
       transition(to: .pinnedOpen, animated: true)
     case .pinnedOpen:
+      wantsPinned = false
       transition(to: .hidden, animated: true)
     }
+  }
+
+  /// Give up a pinned sidebar when the window has grown too narrow for it,
+  /// and take it back once it is wide enough. Hidden rather than peeking:
+  /// a pointer peek has nothing to close it once the pointer is elsewhere.
+  /// Immediate, since it runs through a live resize.
+  func windowWidthDidChange() {
+    guard let container, !isAnimating else { return }
+    if !container.allowsPinnedSidebar {
+      if currentState == .pinnedOpen { transition(to: .hidden, animated: false) }
+    } else if wantsPinned, currentState != .pinnedOpen {
+      // At once: an animated close would land its deferred layout after
+      // the pin below and take the sidebar back off screen.
+      endKeyPeek(animated: false)
+      transition(to: .pinnedOpen, animated: false)
+    }
+  }
+
+  private func beginKeyPeek() {
+    isPeekHeldByKey = true
+    installKeyPeekMonitors()
+    if currentState == .hidden { transition(to: .hoverPeek, animated: true) }
+    // Opened from the keyboard, so the keyboard comes with it.
+    view.window?.makeFirstResponder(overlay.worklane)
+  }
+
+  /// Close a peek held by the keyboard. A pointer still over the sidebar
+  /// keeps it open as an ordinary peek, which closes when the pointer
+  /// leaves. `restoringFocus` hands the keyboard back to the focused pane
+  /// (Esc, ⌘B); a click or a focus change has already put it somewhere.
+  func endKeyPeek(restoringFocus: Bool = false, animated: Bool = true) {
+    guard isPeekHeldByKey else { return }
+    isPeekHeldByKey = false
+    removeKeyPeekMonitors()
+    if currentState == .hoverPeek, !mouseInside {
+      transition(to: .hidden, animated: animated)
+    }
+    if restoringFocus { container?.restoreFocusInCurrentWorkspace() }
+  }
+
+  private func installKeyPeekMonitors() {
+    guard keyPeekMonitors.isEmpty else { return }
+    if let esc = NSEvent.addLocalMonitorForEvents(
+      matching: .keyDown,
+      handler: { [weak self] event in
+        guard let self, event.window === self.view.window, event.keyCode == KeyCode.escape,
+          // An edit in the sidebar (a workspace rename) takes its own Esc.
+          !(self.view.window?.firstResponder is NSText)
+        else { return event }
+        self.endKeyPeek(restoringFocus: true)
+        return nil
+      })
+    {
+      keyPeekMonitors.append(esc)
+    }
+    if let click = NSEvent.addLocalMonitorForEvents(
+      matching: .leftMouseDown,
+      handler: { [weak self] event in
+        guard let self, event.window === self.view.window else { return event }
+        let point = self.view.convert(event.locationInWindow, from: nil)
+        if !self.view.bounds.contains(point) { self.endKeyPeek() }
+        return event
+      })
+    {
+      keyPeekMonitors.append(click)
+    }
+  }
+
+  private func removeKeyPeekMonitors() {
+    for monitor in keyPeekMonitors { NSEvent.removeMonitor(monitor) }
+    keyPeekMonitors.removeAll()
   }
 
   /// Edge hit zone mouse-enter entry point. Registers the hover and
@@ -726,6 +843,9 @@ final class SidebarViewController: NSViewController {
         )
         return
       }
+      // Opened from the keyboard: the pointer leaving is not one of the
+      // ways it closes.
+      guard !self.isPeekHeldByKey else { return }
       logger.debug("scheduleHoverOut fire: transitioning to .hidden")
       self.transition(to: .hidden, animated: true)
     }
@@ -762,6 +882,7 @@ final class SidebarViewController: NSViewController {
     if let m = dragEndMonitor {
       NSEvent.removeMonitor(m)
     }
+    for m in keyPeekMonitors { NSEvent.removeMonitor(m) }
     if let token = faviconObserver {
       NotificationCenter.default.removeObserver(token)
     }
@@ -818,7 +939,7 @@ final class SidebarViewController: NSViewController {
     guard newState != currentState else { return }
     guard let container else {
       currentState = newState
-      overlay.header.isPinned = (newState == .pinnedOpen)
+      overlay.header.isPinned = wantsPinned
       return
     }
     // Bump invalidates deferred hover-in/out closures scheduled
@@ -828,7 +949,7 @@ final class SidebarViewController: NSViewController {
     // stacked transitions without coupling to the shared counter.
     stateGeneration &+= 1
     currentState = newState
-    overlay.header.isPinned = (newState == .pinnedOpen)
+    overlay.header.isPinned = wantsPinned
     isAnimating = animated
     container.applySidebarLayout(state: newState, animated: animated) { [weak self] in
       // Guard on `currentState == newState` rather than the shared
@@ -853,6 +974,8 @@ final class SidebarViewController: NSViewController {
       logger.debug(
         "transition completion: isAnimating=false (state=\(String(describing: self.currentState), privacy: .public))"
       )
+      // A resize during the slide was not looked at; look now.
+      self.windowWidthDidChange()
     }
   }
 

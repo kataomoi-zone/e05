@@ -368,6 +368,18 @@ public final class PaneContainerViewController: NSViewController {
         self.view.needsLayout = true
       }
     }
+    // A pinned sidebar gives way on a window grown too narrow for it, and
+    // comes back when it is wide again.
+    NotificationCenter.default.addObserver(
+      forName: NSWindow.didResizeNotification, object: nil, queue: .main
+    ) { [weak self] note in
+      let resized = (note.object as AnyObject?).map(ObjectIdentifier.init)
+      MainActor.assumeIsolated {
+        guard let self, let window = self.view.window, resized == ObjectIdentifier(window)
+        else { return }
+        self.sidebarVC?.windowWidthDidChange()
+      }
+    }
 
     var initiallyPinned = false
     var initiallyCollapsedIds: [String] = []
@@ -907,6 +919,9 @@ public final class PaneContainerViewController: NSViewController {
     // again here picks up the final state for `.hidden` starts.
     if let sidebarVC {
       applySidebarLayout(state: sidebarVC.currentState, animated: false, completion: nil)
+      // The window's frame, saved one included, is only in place now; a
+      // pin restored onto a window too narrow for it gives way here.
+      sidebarVC.windowWidthDidChange()
     }
     if !hasAppearedOnce {
       hasAppearedOnce = true
