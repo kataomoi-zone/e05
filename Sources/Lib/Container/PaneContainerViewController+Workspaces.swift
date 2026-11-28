@@ -1445,6 +1445,12 @@ extension PaneContainerViewController {
       // animation so the user's viewport visibly travels to the
       // destination workspace, and defer the VC tear-down to the
       // completion handler so the from-side stays paintable.
+      //
+      // The target becomes the current workspace before the slide, as
+      // in `performCrossWorkspaceMove`: the completion's `setFocus` and
+      // the layout passes that park every other workspace off screen both
+      // go by `focusedWorkspaceIndex`.
+      focusedWorkspaceIndex = adjustedTargetWsIdx
       showToast(toastLabel)
       let slidingUp = targetWsIndex > sourceWsIndex
       animateSlide(
