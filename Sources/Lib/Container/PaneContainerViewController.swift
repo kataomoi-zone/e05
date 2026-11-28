@@ -122,15 +122,15 @@ public final class PaneContainerViewController: NSViewController {
     columns[safe: focusedColumnIndex]?.focusedPane
   }
 
-  let defaultPaneWidth: CGFloat = 640
   /// Floor for every column's width. A web page lays itself out down to
   /// a phone's 320 CSS px, so that is where a pane stops being usable;
   /// what the pane itself cannot go below is its URL bar, whose buttons
   /// refuse to compress, and that bar fits in about a third of this.
   /// Folded columns (30pt strip) bypass it by deactivating the column's
-  /// `minimumWidthConstraint`. A width preset that resolves below the
-  /// floor is clamped by Auto Layout. `static` so the Settings UI can read the floor without a VC
-  /// reference.
+  /// `minimumWidthConstraint`. A share that resolves below the floor is
+  /// lifted to it
+  /// (``resolvedWidth(_:)``), and Auto Layout holds the same floor for
+  /// whatever else writes the constant.
   static let minPaneWidth: CGFloat = 320
   /// Slack allowed when asking whether a web view's pinch magnification
   /// is still at its 1.0 baseline. A gesture rarely settles on exactly
@@ -217,7 +217,7 @@ public final class PaneContainerViewController: NSViewController {
     let workspaceId: ULID
     let columnIndex: Int
     let paneIndex: Int
-    let columnWidth: CGFloat?
+    let columnWidth: ColumnWidthFraction
     /// true if this was the only pane in the column (column was also removed)
     let wasOnlyPaneInColumn: Bool
     let timer: Timer
@@ -799,7 +799,7 @@ public final class PaneContainerViewController: NSViewController {
     // pinned-column reserve so a session-restored pin isn't dropped
     // when its view is seated.
     applyLeadingInset(in: vc)
-    // No scroll origin: `resolveScroll(in:)` sets it once the workspace
+    // No scroll origin: `resolveLayout(in:)` sets it once the workspace
     // is shown and laid out.
 
     logger.debug(
@@ -917,7 +917,7 @@ public final class PaneContainerViewController: NSViewController {
         // measured from the leading edge of the visible band, so a
         // sidebar pinned now but not at save time (or the other way
         // round) still leaves the columns where they were, not under it.
-        resolveScroll(in: currentWorkspaceVC)
+        resolveLayout(in: currentWorkspaceVC)
       }
     }
   }

@@ -14,7 +14,7 @@ struct SessionStateTests {
     }
     func column(_ ids: [String?]) -> SessionState.ColumnState {
       SessionState.ColumnState(
-        panes: ids.map(pane), focusedPaneIndex: 0, width: 500, heightRatios: [])
+        panes: ids.map(pane), focusedPaneIndex: 0, heightRatios: [])
     }
     func workspace(_ name: String, _ columns: [[String?]]) -> SessionState.WorkspaceState {
       SessionState.WorkspaceState(
@@ -52,7 +52,6 @@ struct SessionStateTests {
             SessionState.ColumnState(
               panes: [SessionState.PaneState(address: "e05://terminal")],
               focusedPaneIndex: 0,
-              width: 500,
               heightRatios: []
             )
           ],
@@ -111,15 +110,14 @@ struct SessionStateTests {
                 SessionState.PaneState(address: "e05://terminal"),
               ],
               focusedPaneIndex: 1,
-              width: 640,
-              heightRatios: [1.5]
+              heightRatios: [1.5],
+              widthFraction: .twoThirds
             ),
             SessionState.ColumnState(
               panes: [
                 SessionState.PaneState(address: "https://example.com")
               ],
               focusedPaneIndex: 0,
-              width: 800,
               heightRatios: []
             ),
           ],
@@ -131,7 +129,6 @@ struct SessionStateTests {
             SessionState.ColumnState(
               panes: [SessionState.PaneState(address: "e05://terminal")],
               focusedPaneIndex: 0,
-              width: 500,
               heightRatios: []
             )
           ],
@@ -157,10 +154,10 @@ struct SessionStateTests {
     #expect(ws0.columns[0].panes.count == 2)
     #expect(ws0.columns[0].panes[0].address == "e05://terminal")
     #expect(ws0.columns[0].focusedPaneIndex == 1)
-    #expect(ws0.columns[0].width == 640)
+    #expect(ws0.columns[0].widthFraction == .twoThirds)
     #expect(ws0.columns[0].heightRatios == [1.5])
     #expect(ws0.columns[1].panes[0].address == "https://example.com")
-    #expect(ws0.columns[1].width == 800)
+    #expect(ws0.columns[1].widthFraction == nil)
     #expect(ws0.columns[1].heightRatios.isEmpty)
 
     let ws1 = decoded.workspaces[1]
@@ -177,7 +174,6 @@ struct SessionStateTests {
             SessionState.ColumnState(
               panes: [SessionState.PaneState(address: "e05://terminal")],
               focusedPaneIndex: 0,
-              width: 640,
               heightRatios: []
             )
           ],
@@ -212,7 +208,7 @@ struct SessionStateTests {
             columns: [
               SessionState.ColumnState(
                 panes: [SessionState.PaneState(address: "e05://terminal")],
-                focusedPaneIndex: 0, width: 640, heightRatios: [])
+                focusedPaneIndex: 0, heightRatios: [])
             ],
             focusedColumnIndex: 0)
         ],
@@ -292,7 +288,7 @@ struct SessionStateTests {
     }
   }
 
-  @Test("load(from:) reads a session with a point scroll offset and no anchor")
+  @Test("load(from:) reads a session that kept scroll and widths in points")
   func loadWithRetiredScrollOffset() throws {
     try withTempSessionDir { dir in
       let file = dir.appendingPathComponent("session.json")
@@ -326,6 +322,7 @@ struct SessionStateTests {
       let loaded = SessionState.load(from: file)
       #expect(loaded?.workspaces.first?.columns.count == 1)
       #expect(loaded?.workspaces.first?.scrollAnchor == nil)
+      #expect(loaded?.workspaces.first?.columns.first?.widthFraction == nil)
     }
   }
 
@@ -351,7 +348,6 @@ struct SessionStateTests {
             SessionState.ColumnState(
               panes: [SessionState.PaneState(address: address)],
               focusedPaneIndex: 0,
-              width: 640,
               heightRatios: []
             )
           },
@@ -390,7 +386,6 @@ struct SessionStateTests {
                 SessionState.PaneState(address: "e05://terminal"),
               ],
               focusedPaneIndex: 0,
-              width: 640,
               heightRatios: [1]
             )
           ],
@@ -445,7 +440,6 @@ struct SessionStateTests {
                 SessionState.PaneState(address: "e05://terminal"),
               ],
               focusedPaneIndex: 0,
-              width: 640,
               heightRatios: [1]
             )
           ],
@@ -481,7 +475,6 @@ struct SessionStateTests {
                 SessionState.PaneState(address: "e05://terminal"),
               ],
               focusedPaneIndex: 0,
-              width: 640,
               heightRatios: [1]
             )
           ],
@@ -534,7 +527,6 @@ struct SessionStateTests {
             SessionState.ColumnState(
               panes: [SessionState.PaneState(address: address)],
               focusedPaneIndex: 0,
-              width: 640,
               heightRatios: []
             )
           },
@@ -583,7 +575,6 @@ struct SessionStateTests {
               SessionState.ColumnState(
                 panes: [SessionState.PaneState(address: "e05://terminal")],
                 focusedPaneIndex: 0,
-                width: 640,
                 heightRatios: []
               )
             ],
@@ -608,7 +599,6 @@ struct SessionStateTests {
         SessionState.ColumnState(
           panes: [SessionState.PaneState(address: "e05://terminal")],
           focusedPaneIndex: 0,
-          width: 640,
           heightRatios: []
         )
       ],
@@ -654,7 +644,6 @@ struct SessionStateTests {
               id: colId,
               panes: [SessionState.PaneState(address: "e05://terminal")],
               focusedPaneIndex: 0,
-              width: 640,
               heightRatios: []
             )
           ],
@@ -711,7 +700,6 @@ struct SessionStateTests {
               id: columnId,
               panes: [paneState],
               focusedPaneIndex: 0,
-              width: 640,
               heightRatios: []
             )
           ],

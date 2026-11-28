@@ -10,9 +10,9 @@ extension PaneContainerViewController {
   /// Install width + minimum-width constraints on a freshly-created
   /// column. The minimum is the floor enforced by Auto Layout
   /// regardless of which path writes to `widthConstraint.constant`
-  /// (drag handles, cycle-width preset, session restore); the fold
-  /// path toggles `minimumWidthConstraint.isActive` so the 30pt
-  /// folded strip is allowed. The width equality runs at
+  /// (resolving a share, a handle drag); the fold path toggles
+  /// `minimumWidthConstraint.isActive` so the 30pt folded strip is
+  /// allowed. The width equality runs at
   /// `required - 1` so the minimum (`required`) wins when the
   /// requested constant is below the floor; values above the floor
   /// solve unambiguously with both.
@@ -137,28 +137,6 @@ extension PaneContainerViewController {
     return pane
   }
 
-  /// Width a freshly inserted column adopts from the column the user is
-  /// on, or nil when the preference is off or there is nothing to
-  /// inherit from.
-  ///
-  /// The committed constant is copied rather than re-resolved from the
-  /// source's preset: a `.fraction` preset resolves against the visible
-  /// region at press time, and the sidebar may have opened since, so
-  /// re-resolving could land on a different number than the column
-  /// sitting next to it. The preset rides along so the first Cycle
-  /// Width press steps on from where the neighbour is rather than
-  /// re-applying the width the column already has.
-  ///
-  /// A folded source is skipped — its constant is the 30pt strip, which
-  /// is a fold artifact rather than a width the user chose.
-  private func inheritedNewColumnWidth() -> (width: CGFloat, preset: PaneWidthPreset?)? {
-    guard PreferencesStore.shared.preferences.inheritNewPaneWidth == true else { return nil }
-    guard let source = columns[safe: focusedColumnIndex], !source.isFolded,
-      let width = source.widthConstraint?.constant
-    else { return nil }
-    return (width, source.currentPreset)
-  }
-
   /// Whether `duplicateFocusedPane` would actually produce a copy — the
   /// gate for the Duplicate Pane command so it greys out on a pane that
   /// can't be duplicated rather than no-opping silently. Mirrors the kinds
@@ -197,6 +175,10 @@ extension PaneContainerViewController {
   /// the caller attaches a browser pane's progress bar once it is: the
   /// bar takes the accent of the workspace it is found in.
   ///
+  /// The constant starts at `fraction` resolved against the window, or at
+  /// the floor before the window has a width; showing the workspace
+  /// resolves it again either way.
+  ///
   /// The pane's pins sit one priority notch below the column's
   /// `widthConstraint` so the fold path (which promotes `widthConstraint`
   /// to `.required`) can shrink the column to its narrow strip without
@@ -207,9 +189,10 @@ extension PaneContainerViewController {
   /// equality loses and the pane overflows — `isHidden` on it during the
   /// fold keeps that overflow invisible.
   func makeColumn(
-    around pane: PaneModel, id: ULID = ULID(), width: CGFloat
+    around pane: PaneModel, id: ULID = ULID(), fraction: ColumnWidthFraction
   ) -> (ColumnModel, NSLayoutConstraint) {
     let column = ColumnModel(pane: pane, id: id)
+    column.widthFraction = fraction
     setupPaneCallbacks(pane: pane)
     let cv = pane.containerView
     // A pane coming out of a folded column was hidden by the fold, and
@@ -225,7 +208,8 @@ extension PaneContainerViewController {
     NSLayoutConstraint.activate([cvLeading, cvTrailing])
     // Folded label overlay — shown only when the column is folded.
     attachFoldedLabel(to: column)
-    let wc = installColumnWidthConstraints(on: column, initial: width)
+    let wc = installColumnWidthConstraints(
+      on: column, initial: resolvedWidth(fraction) ?? Self.minPaneWidth)
     return (column, wc)
   }
 
@@ -234,38 +218,25 @@ extension PaneContainerViewController {
     with pane: PaneModel, focusOnInsert: Bool = true, animated: Bool = true,
     id: ULID = ULID()
   ) -> ColumnModel {
-    // Start the column at its target width so the post-insert
-    // layout pass below resolves the final frame. `animateScroll(toX:)`
-    // reads that frame to compute the scroll target; launching the
-    // scroll from a width-0 start would land on the wrong X.
-    let (column, wc) = makeColumn(around: pane, id: id, width: defaultPaneWidth)
+    // A new column takes the share of the column the user is on, and the
+    // first one in a workspace half the window, so a second still fits
+    // beside it. A rebuilt layout sets the saved share after the insert.
+    //
+    // Started at its target width so the post-insert layout pass below
+    // resolves the final frame. `animateScroll(toX:)` reads that frame to
+    // compute the scroll target; launching the scroll from a width-0
+    // start would land on the wrong X.
+    let (column, wc) = makeColumn(
+      around: pane, id: id, fraction: columns[safe: focusedColumnIndex]?.widthFraction ?? .half)
 
     // A rebuilt layout (session restore, a reopened workspace) would
-    // flash every column through the animation, and the preset seeding
-    // and frame-in scroll below would override the saved width and
-    // scroll offset its caller applies. Session restore also runs
-    // before the window is attached, which keeps it immediate anyway.
+    // flash every column through the animation, and the frame-in scroll
+    // below would override the scroll position its caller applies.
+    // Session restore also runs before the window is attached, which
+    // keeps it immediate anyway.
     let animated = animated && view.window != nil
 
-    // A fresh add (window attached) opens at the user's first width-cycle
-    // preset and seeds `currentPreset`, so the column starts at the
-    // configured new-pane width and the first Cycle Width press steps to
-    // the *next* preset instead of re-applying the width it already has.
-    // Applied before the expand animation so there's no width jump.
-    // A rebuild (animated == false) keeps the saved width the caller
-    // assigns after the insert.
-    if animated {
-      if let inherited = inheritedNewColumnWidth() {
-        column.currentPreset = inherited.preset
-        wc.constant = inherited.width
-      } else if let firstPreset = Self.resolvedWidthCycle().first {
-        column.currentPreset = firstPreset
-        applyPreset(firstPreset, to: column)
-      }
-    }
-    // Width the column settles at — the seeded preset for a fresh add,
-    // otherwise the default. The insert animation below tweens to this
-    // (it would otherwise snap every column back to the default width).
+    // The insert animation below tweens to this.
     let targetWidth = wc.constant
 
     if animated {
@@ -339,13 +310,19 @@ extension PaneContainerViewController {
     if animated {
       // Now that the target frame is known, snap the column back
       // to width 0 as the animation start state.
+      column.isAnimatingWidth = true
       wc.constant = 0
       view.layoutSubtreeIfNeeded()
     }
 
     animatePaneLayoutChange(
       completion: animated
-        ? { @MainActor @Sendable [column] in column.containerView.alphaValue = 1 }
+        ? { @MainActor @Sendable [weak self, column] in
+          column.containerView.alphaValue = 1
+          column.isAnimatingWidth = false
+          // The window may have changed width while this one ran.
+          self?.setWidthFraction(column.widthFraction, of: column)
+        }
         : nil
     ) {
       wc.animator().constant = targetWidth
@@ -1296,9 +1273,11 @@ extension PaneContainerViewController {
   /// of `contentInsets`, so any callsite that meant "how wide is
   /// the part of the scroll view the user can actually see" must
   /// subtract the insets — share this helper rather than open-
-  /// coding the subtraction so widths derived from it (column
-  /// `.fraction` presets, `viewDidLayout` width sync, scroll
-  /// centring) all agree on the same notion of "visible".
+  /// coding the subtraction so what is measured against it (the
+  /// handle drag's offer, scroll centring) agrees on the same notion
+  /// of "visible". Column shares are not among them: a hover peek
+  /// insets the clip view too, and would shrink every column for as
+  /// long as it lasts (see ``columnBaseWidth``).
   func effectiveVisibleWidth(in scrollView: NSScrollView) -> CGFloat {
     let insets = scrollView.contentInsets
     // A hover peek's trailing reserve is compensation for its leading
@@ -1614,8 +1593,7 @@ extension PaneContainerViewController {
     pane.browserView?.webView.pauseAllMediaPlayback(completionHandler: nil)
 
     let wasOnlyPane = column.panes.isEmpty
-    // A folded column reopens at the width it unfolds to, not the strip.
-    let columnWidth = column.restingWidth
+    let columnWidth = column.widthFraction
 
     // Preserve surface BEFORE removing from view hierarchy
     pane.terminalView?.keepSurfaceAlive = true
@@ -1761,7 +1739,7 @@ extension PaneContainerViewController {
   private func stashClosedPane(
     _ pane: PaneModel, in workspace: WorkspaceModel,
     columnIndex: Int, paneIndex: Int,
-    columnWidth: CGFloat?, wasOnlyPaneInColumn: Bool
+    columnWidth: ColumnWidthFraction, wasOnlyPaneInColumn: Bool
   ) {
     // Private workspaces never feed the closed-pane undo stash —
     // restoring a closed private tab from another workspace would
@@ -1856,10 +1834,10 @@ extension PaneContainerViewController {
 
     if closed.wasOnlyPaneInColumn {
       // Re-create a column for this pane
-      // Start at the saved width so the layout pass below can
+      // Start at the saved share so the layout pass below can
       // resolve the final frame for `animateScroll(toX:)`.
-      let targetWidth = closed.columnWidth ?? defaultPaneWidth
-      let (column, wc) = makeColumn(around: pane, width: targetWidth)
+      let (column, wc) = makeColumn(around: pane, fraction: closed.columnWidth)
+      let targetWidth = wc.constant
       let animated = view.window != nil
 
       if animated {
@@ -1909,13 +1887,19 @@ extension PaneContainerViewController {
       if animated {
         // Snap to width 0 for the animation start now that the
         // target frame has been captured into column.containerView.
+        column.isAnimatingWidth = true
         wc.constant = 0
         view.layoutSubtreeIfNeeded()
       }
 
       animatePaneLayoutChange(
         completion: animated
-          ? { @MainActor @Sendable [column] in column.containerView.alphaValue = 1 }
+          ? { @MainActor @Sendable [weak self, column] in
+            column.containerView.alphaValue = 1
+            column.isAnimatingWidth = false
+            // The window may have changed width while this one ran.
+            self?.setWidthFraction(column.widthFraction, of: column)
+          }
           : nil
       ) {
         wc.animator().constant = targetWidth

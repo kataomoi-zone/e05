@@ -242,6 +242,10 @@ extension PaneContainerViewController {
     // model, which is where closing reads it back from and what a session
     // save while the map is open will write out.
     noteScrollAnchor(of: currentWorkspaceVC)
+    // The map shows workspaces that have not been seen since the window
+    // last changed, or at all since launch: lay each out as it would be
+    // shown, or it joins the map at the widths it was left with.
+    for vc in workspaceVCs { resolveLayout(in: vc) }
 
     let shield = PaneMapShieldView(frame: view.bounds)
     shield.autoresizingMask = [.width, .height]
@@ -366,7 +370,7 @@ extension PaneContainerViewController {
     // the hidden ones are resolved again when shown, but until then their
     // origins are the map's.
     view.layoutSubtreeIfNeeded()
-    for vc in workspaceVCs { resolveScroll(in: vc) }
+    for vc in workspaceVCs { resolveLayout(in: vc) }
     logger.info("close")
   }
 

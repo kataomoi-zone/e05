@@ -151,6 +151,8 @@ extension PaneContainerViewController {
   /// path can settle everything in one shot later.
   func applyPin(_ column: ColumnModel, in vc: WorkspaceViewController) {
     column.isPinned = true
+    // See `allowedFractions(for:)`.
+    if column.widthFraction == .full { setWidthFraction(.twoThirds, of: column) }
     // Swap the stack height pin for an overlay top/bottom/leading pin.
     // The width constraint is self-referential, so it survives the
     // reparent untouched and keeps the column at its current width.
@@ -202,14 +204,17 @@ extension PaneContainerViewController {
         handle.topAnchor.constraint(equalTo: vc.view.topAnchor, constant: margin),
         handle.bottomAnchor.constraint(equalTo: vc.view.bottomAnchor, constant: -margin),
       ])
+    // Trailing edge, like any handle grabbed on its own column's right.
+    // Shared with the in-stack handles so the snapping is stated once.
+    var drag: ColumnDrag?
+    handle.onDragBegan = { [weak self, weak column] in
+      guard let self, let column else { return }
+      drag = self.beginColumnDrag(column, pullingLeadingEdge: false)
+    }
     handle.onDrag = { [weak self, weak column, weak vc] deltaX in
-      guard let self, let column, let vc else { return }
-      // Fold owns the width while folded, mirroring the in-stack handles.
-      guard !column.isFolded else { return }
-      // Trailing edge, like any handle grabbed on its own column's right:
-      // the width follows the cursor. Shared with the in-stack handles so
-      // the floor and the preset reset are stated once.
-      self.resizeColumn(column, by: deltaX, pullingLeadingEdge: false)
+      drag?.travel += deltaX
+      guard let self, let column, let vc, let drag else { return }
+      self.resizeColumn(column, following: drag)
       self.applyLeadingInset(in: vc)
     }
     column.pinResizeHandle = handle

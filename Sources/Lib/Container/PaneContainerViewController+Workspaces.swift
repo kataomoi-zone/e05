@@ -165,7 +165,7 @@ extension PaneContainerViewController {
       workspaceSlide = nil
       previous?.snap()
       isAnimatingWorkspaceSwitch = false
-      resolveScroll(in: toVC)
+      resolveLayout(in: toVC)
       completion?()
       previous?.cleanUp()
       cleanUp?()
@@ -223,7 +223,7 @@ extension PaneContainerViewController {
     toTop.constant = slidingUp ? h : -h
     // Every path onto a workspace comes through here, naming the one it
     // shows; while it was out of sight its anchor was the position.
-    resolveScroll(in: toVC)
+    resolveLayout(in: toVC)
     toVC.view.isHidden = false
     // Resync every terminal surface on the incoming workspace.
     // `syncMetrics` skips forwarding to ghostty while the view's
@@ -844,9 +844,8 @@ extension PaneContainerViewController {
     clearAllFocusBorders(in: workspaces[target])
 
     // The pane was as wide as the column it leaves, so the column it
-    // lands in starts at that width rather than the default.
-    let sourceWidth = column.restingWidth ?? defaultPaneWidth
-    let sourcePreset = column.currentPreset
+    // lands in takes that column's share rather than the default.
+    let sourceWidth = column.widthFraction
     let sourceWasFolded = column.isFolded
 
     // 1. Detach pane from source column.
@@ -918,8 +917,7 @@ extension PaneContainerViewController {
     }
 
     // 2. Build a new single-pane column in the target workspace.
-    let (newColumn, _) = makeColumn(around: pane, width: sourceWidth)
-    newColumn.currentPreset = sourcePreset
+    let (newColumn, _) = makeColumn(around: pane, fraction: sourceWidth)
 
     let targetWs = workspaces[adjustedTarget]
     let targetVC = workspaceVCs[adjustedTarget]
@@ -1496,7 +1494,7 @@ extension PaneContainerViewController {
 
   /// Restore focus to the current workspace's remembered pane position,
   /// clamping indices in case columns/panes were removed. Scrolling is
-  /// suppressed so the position ``resolveScroll(in:)`` put the strip at
+  /// suppressed so the position ``resolveLayout(in:)`` put the strip at
   /// isn't clobbered.
   func restoreFocusInCurrentWorkspace() {
     let ws = currentWorkspace
@@ -1610,18 +1608,20 @@ extension PaneContainerViewController {
     columnFrame.minX + min(CGFloat(anchor.offset), columnFrame.width)
   }
 
-  /// Scroll `vc`'s strip to where its workspace's anchor says, against the
-  /// layout it has now. Runs as a workspace comes into view, which is where
-  /// the anchor stops being the position and the clip view's origin takes
-  /// over.
+  /// Lay `vc`'s strip out for the window it is about to be seen in: each
+  /// column's width from its share, then the scroll from the workspace's
+  /// anchor. Runs as a workspace comes into view, which is where the
+  /// anchor stops being the position and the clip view's origin takes
+  /// over, and before the pane map shows every workspace at once.
   ///
   /// The anchor's column may have gone while the workspace was out of
   /// sight, and a session from before anchors has none: either way the
   /// strip starts at its leading end with the focused column brought into
   /// view.
-  func resolveScroll(in vc: WorkspaceViewController) {
+  func resolveLayout(in vc: WorkspaceViewController) {
     // Nothing to measure against before the window has a width.
     guard view.bounds.width > 0 else { return }
+    resolveColumnWidths(in: vc)
     vc.view.layoutSubtreeIfNeeded()
     let workspace = vc.workspace
     let clip = vc.scrollView.contentView

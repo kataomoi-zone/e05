@@ -321,66 +321,95 @@ extension PaneContainerViewController {
     return nil
   }
 
-  // MARK: - Width Preset Cycle
+  // MARK: - Column Width
 
-  /// Cycle the focused column's width through the given preset list.
-  /// No-op when the column is folded — fold owns the column's
-  /// width, and a cycle write would either be ignored by Auto
-  /// Layout or survive past unfold as a stale `currentPreset`.
-  public func cycleWidthPreset(_ cycle: [PaneWidthPreset]) {
-    guard !cycle.isEmpty, let column = columns[safe: focusedColumnIndex] else { return }
-    guard !column.isFolded else { return }
-
-    let nextIndex: Int
-    if let current = column.currentPreset,
-      let idx = cycle.firstIndex(of: current)
-    {
-      nextIndex = (idx + 1) % cycle.count
-    } else {
-      nextIndex = 0
-    }
-
-    let preset = cycle[nextIndex]
-    column.currentPreset = preset
-    applyPreset(preset, to: column)
-    // A pinned column's width drives its leading reserve; recompute it
-    // so the scrolling columns track the new width.
-    if column.isPinned {
-      applyLeadingInset(in: currentWorkspaceVC)
-    }
-    view.layoutSubtreeIfNeeded()
-    scrollToColumn(at: focusedColumnIndex)
-    showToast("Cycle Width (\(preset.displayLabel))")
+  /// The width column fractions are shares of: the window, less a pinned
+  /// sidebar. Read from the sidebar's target state rather than from the
+  /// scroll view's inset, which a hover peek sets too and an animation is
+  /// still moving.
+  var columnBaseWidth: CGFloat {
+    view.bounds.width - (currentLeadingInset - hoverPeekScrollCompensation)
   }
 
-  func applyPreset(_ preset: PaneWidthPreset, to column: ColumnModel) {
-    guard let constraint = column.widthConstraint else { return }
-    switch preset {
-    case .points(let p):
-      constraint.constant = p
-    case .fraction(let f):
-      // Once committed, the constant stays put. `viewDidLayout`
-      // intentionally does NOT re-evaluate `.fraction` — a pane
-      // carries live HTML / terminal output, and reflowing those
-      // surfaces every sidebar peek / window resize is worse than
-      // letting the column extend past the visible region (scroll
-      // reaches the rest). The next Cycle Width press picks up the
-      // current visible region.
-      //
-      // A workspace `createWorkspace` has just installed has not been
-      // laid out, so its scroll view is still zero wide; lay it out
-      // first or the guard below skips the preset.
-      currentWorkspaceVC.view.layoutSubtreeIfNeeded()
-      guard
-        let width = Self.columnWidth(
-          fraction: f,
-          baseWidth: effectiveVisibleWidth(in: scrollView),
-          perimeter: WorkspaceViewController.outerMargin,
-          handle: PaneResizeHandle.handleSize,
-          scale: view.window?.backingScaleFactor ?? 2)
-      else { return }
-      constraint.constant = width
+  /// The constant a column at `fraction` gets: its share of
+  /// ``columnBaseWidth``, lifted to the floor here rather than left to
+  /// Auto Layout, so shares the floor squeezes together compare equal.
+  /// Nil before the window has a width.
+  func resolvedWidth(_ fraction: ColumnWidthFraction) -> CGFloat? {
+    Self.columnWidth(
+      fraction: fraction.value,
+      baseWidth: columnBaseWidth,
+      perimeter: WorkspaceViewController.outerMargin,
+      handle: PaneResizeHandle.handleSize,
+      scale: view.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+    ).map { max($0, Self.minPaneWidth) }
+  }
+
+  /// Of the shares that come out at the same width as `fraction`, the
+  /// largest. That is the one kept when the floor squeezes several
+  /// together: widening the window later then lands nearest the width
+  /// the user was looking at.
+  func largestFraction(matching fraction: ColumnWidthFraction) -> ColumnWidthFraction {
+    let width = resolvedWidth(fraction)
+    return ColumnWidthFraction.allCases.first { resolvedWidth($0) == width } ?? fraction
+  }
+
+  /// The shares `column` may take: all but the whole window for a pinned
+  /// column, whose width is the reserve the strip rests beside — at the
+  /// whole window the strip would have no room left to show.
+  func allowedFractions(for column: ColumnModel) -> [ColumnWidthFraction] {
+    ColumnWidthFraction.allCases.filter { !column.isPinned || $0 != .full }
+  }
+
+  /// Give `column` the share `fraction` and the constant that goes with it.
+  /// A folded column keeps its strip and takes the share on unfold.
+  func setWidthFraction(_ fraction: ColumnWidthFraction, of column: ColumnModel) {
+    column.widthFraction = fraction
+    guard !column.isFolded, let width = resolvedWidth(fraction) else { return }
+    column.widthConstraint?.constant = width
+  }
+
+  /// Write every column's constant in `vc` from its fraction. A column
+  /// animating its width in is left to the animation.
+  func resolveColumnWidths(in vc: WorkspaceViewController) {
+    for column in vc.workspace.columns where !column.isAnimatingWidth {
+      setWidthFraction(column.widthFraction, of: column)
     }
+    // A pinned column's width is the reserve the strip rests against.
+    if pinnedColumn(in: vc) != nil { applyLeadingInset(in: vc) }
+  }
+
+  /// Step the focused column to the next share down, wrapping from the
+  /// smallest to the whole window. Shares the floor has squeezed onto the
+  /// width the column already has are stepped over: they would change
+  /// nothing on screen, and so are shares the column may not take. A
+  /// folded column's width is its strip's, so it is left alone.
+  public func cycleColumnWidth() {
+    guard let column = columns[safe: focusedColumnIndex], !column.isFolded else { return }
+    let allowed = allowedFractions(for: column)
+    let current = resolvedWidth(column.widthFraction)
+    var fraction = column.widthFraction.next
+    while fraction != column.widthFraction,
+      resolvedWidth(fraction) == current || !allowed.contains(fraction)
+    {
+      fraction = fraction.next
+    }
+    setFocusedColumnWidth(fraction, toast: "Cycle Width")
+  }
+
+  /// Set the focused column to `fraction`, or the largest share it may
+  /// take below that.
+  public func setFocusedColumnWidth(_ fraction: ColumnWidthFraction, toast: String = "Width") {
+    guard let column = columns[safe: focusedColumnIndex], !column.isFolded else { return }
+    let allowed = allowedFractions(for: column)
+    let largest = largestFraction(matching: fraction)
+    let kept =
+      allowed.contains(largest) ? largest : allowed.first { $0.value < largest.value } ?? .third
+    setWidthFraction(kept, of: column)
+    if column.isPinned { applyLeadingInset(in: currentWorkspaceVC) }
+    view.layoutSubtreeIfNeeded()
+    scrollToColumn(at: focusedColumnIndex)
+    showToast("\(toast) (\(kept.rawValue))")
   }
 
   /// The width a column at `fraction` of `baseWidth` asks for.
@@ -565,23 +594,66 @@ extension PaneContainerViewController {
     // `PaneResizeHandle.onDragBegan`), and the rest of the gesture belongs
     // to the column the user reached for, not to the new focus.
     weak var target: ColumnModel?
-    var pullsLeadingEdge = false
+    var drag: ColumnDrag?
     handle.onDragBegan = { [weak self, weak gripColumn] in
       guard let self, let gripColumn else { return }
       let resolved = self.columnResizeTarget(grippedBy: gripColumn)
       target = resolved?.column
-      pullsLeadingEdge = resolved?.pullsLeadingEdge ?? false
+      drag = resolved.flatMap {
+        self.beginColumnDrag($0.column, pullingLeadingEdge: $0.pullsLeadingEdge)
+      }
     }
     handle.onDrag = { [weak self] deltaX in
-      guard let self, let column = target else { return }
-      // Folded columns are pinned by an upgraded-to-required
-      // `widthConstraint`; mutating the constant from drag would
-      // either no-op or write a value that survives past unfold.
-      // Fold owns the column's width.
-      guard !column.isFolded else { return }
-      self.resizeColumn(column, by: deltaX, pullingLeadingEdge: pullsLeadingEdge)
+      drag?.travel += deltaX
+      guard let self, let column = target, let drag else { return }
+      self.resizeColumn(column, following: drag)
     }
     return handle
+  }
+
+  /// One drag of a column's edge, from the press: the width it started at,
+  /// how far the pointer has gone since, and the least the column may
+  /// shrink to.
+  struct ColumnDrag {
+    let startWidth: CGFloat
+    let pullsLeadingEdge: Bool
+    /// The floor a leading-edge pull runs into: the start width less the
+    /// scroll there was to give back at the press.
+    let minimumWidth: CGFloat
+    var travel: CGFloat = 0
+
+    /// The width the pointer asks for.
+    var requestedWidth: CGFloat { startWidth + (pullsLeadingEdge ? -travel : travel) }
+  }
+
+  func beginColumnDrag(_ column: ColumnModel, pullingLeadingEdge: Bool) -> ColumnDrag? {
+    guard let width = column.laidOutWidth else { return nil }
+    var minimumWidth: CGFloat = 0
+    if pullingLeadingEdge {
+      // How far the strip can still scroll back toward its leading end.
+      // The scroll bottoms out at `-contentInsets.left` in logical
+      // coordinates and the origin is live, hence the compensation term.
+      let originX = scrollView.contentView.bounds.origin.x
+      let slack = max(
+        0, originX - (hoverPeekScrollCompensation - scrollView.contentInsets.left))
+      minimumWidth = width - slack
+    }
+    return ColumnDrag(
+      startWidth: width, pullsLeadingEdge: pullingLeadingEdge, minimumWidth: minimumWidth)
+  }
+
+  /// The share a drag lands on: of `candidates` (each share with the width
+  /// it resolves to, largest share first) wide enough for `minimumWidth`,
+  /// the one nearest `requestedWidth`. Shares the floor has squeezed to
+  /// the same width tie, and the largest of them wins. Nil when none is
+  /// wide enough, which leaves the column as it is.
+  nonisolated static func snappedFraction(
+    requestedWidth: CGFloat, minimumWidth: CGFloat,
+    candidates: [(fraction: ColumnWidthFraction, width: CGFloat)]
+  ) -> ColumnWidthFraction? {
+    // `min(by:)` keeps the first of equals, and the list runs largest first.
+    candidates.filter { $0.width >= minimumWidth }
+      .min { abs($0.width - requestedWidth) < abs($1.width - requestedWidth) }?.fraction
   }
 
   /// What a horizontal handle's drag does: which column it resizes, and
@@ -630,10 +702,15 @@ extension PaneContainerViewController {
     return gripColumn.isFolded ? nil : (gripColumn, false)
   }
 
-  /// Apply one drag delta to a column's width.
+  /// Snap a column to the share nearest where the drag has the pointer.
   ///
-  /// Pulling the trailing edge is the plain case: the width follows the
-  /// cursor, and so does every divider to the right of the column.
+  /// The width is measured from the press, not stepped per event: a width
+  /// that only moves between shares would swallow every small step. The
+  /// shares are the only widths a column has, so the divider jumps between
+  /// them rather than following the pointer exactly.
+  ///
+  /// Pulling the trailing edge is the plain case: every divider to the
+  /// right of the column moves with it.
   ///
   /// Pulling the leading edge needs the scroll. The strip is left-packed,
   /// so everything to the left of a column fixes where its leading edge
@@ -645,29 +722,27 @@ extension PaneContainerViewController {
   ///
   /// LIMITATION: the scroll can only give back what it has taken, so
   /// shrinking from the leading edge stops once the strip is against its
-  /// leading end. Letting the far edge start moving there is the behaviour
-  /// the scroll exists to avoid, and growing again is what buys the next
-  /// shrink back. ``columnResizeTarget`` keeps the pull off a strip that
-  /// has no scroll at all.
-  func resizeColumn(_ column: ColumnModel, by deltaX: CGFloat, pullingLeadingEdge: Bool) {
-    guard let constraint = column.widthConstraint, let previousWidth = column.laidOutWidth
+  /// leading end, so only shares at least as wide as the start less that
+  /// scroll are on offer. Letting the far edge start moving there is the
+  /// behaviour the scroll exists to avoid, and growing again is what buys
+  /// the next shrink back. ``columnResizeTarget`` keeps the pull off a
+  /// strip that has no scroll at all.
+  func resizeColumn(_ column: ColumnModel, following drag: ColumnDrag) {
+    // Fold owns the width, should the column fold mid-drag.
+    guard !column.isFolded, let previousWidth = column.laidOutWidth else { return }
+    let candidates = allowedFractions(for: column).compactMap { fraction in
+      resolvedWidth(fraction).map { (fraction: fraction, width: $0) }
+    }
+    guard
+      let fraction = Self.snappedFraction(
+        requestedWidth: drag.requestedWidth, minimumWidth: drag.minimumWidth,
+        candidates: candidates),
+      fraction != column.widthFraction
     else { return }
     let originX = scrollView.contentView.bounds.origin.x
-    var widthDelta = pullingLeadingEdge ? -deltaX : deltaX
-    if pullingLeadingEdge {
-      // How far the strip can still scroll back toward its leading end.
-      // The scroll bottoms out at `-contentInsets.left` in logical
-      // coordinates and the origin read above is live, hence the
-      // compensation term.
-      let slack = max(0, originX - (hoverPeekScrollCompensation - scrollView.contentInsets.left))
-      widthDelta = max(widthDelta, -slack)
-    }
-    let applied = max(Self.minPaneWidth, previousWidth + widthDelta) - previousWidth
-    // Before the write: a preset's sub-floor width stays with its preset.
-    guard applied != 0 else { return }
-    constraint.constant = previousWidth + applied
-    column.currentPreset = nil
-    guard pullingLeadingEdge else { return }
+    setWidthFraction(fraction, of: column)
+    guard drag.pullsLeadingEdge, let width = resolvedWidth(fraction) else { return }
+    let applied = width - previousWidth
     // The origin is written against the strip's new width, so the layout
     // has to settle first — the clip view would otherwise clamp the move to
     // the content size it still believes in. The scroll view's own subtree

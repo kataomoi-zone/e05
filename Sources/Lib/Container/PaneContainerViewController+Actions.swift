@@ -187,15 +187,15 @@ extension PaneContainerViewController {
       Action(
         id: "cycle_width",
         title: "Cycle Width",
-        menuTitle: "Cycle Width Preset",
         keyEquivalent: "/",
         modifierMask: [.option, .control],
-        handler: { [weak self] in
-          guard let self else { return }
-          self.cycleWidthPreset(Self.resolvedWidthCycle())
-        },
+        handler: { [weak self] in self?.cycleColumnWidth() },
         separatorBefore: true
       ),
+      setWidthAction("set_width_1", .full, title: "Full Width"),
+      setWidthAction("set_width_2_3", .twoThirds, title: "Two-Thirds Width"),
+      setWidthAction("set_width_1_2", .half, title: "Half Width"),
+      setWidthAction("set_width_1_3", .third, title: "One-Third Width"),
       // The double-click gesture on a divider between panes, for when there
       // is no divider under the pointer to double-click: it takes the
       // focused column.
@@ -894,25 +894,11 @@ extension PaneContainerViewController {
     showToast(label)
   }
 
-  static let defaultWidthCycle: [PaneWidthPreset] = [
-    .points(640),
-    .fraction(0.5),
-    .fraction(0.33),
-  ]
-
-  /// Pick the cycle list the user is bound to: their explicit
-  /// `widthCyclePresets` when present and non-empty, otherwise the
-  /// built-in default. An empty user list falls through with a warning
-  /// rather than disabling the action — the Settings UI prevents
-  /// emptying via the delete button, but a hand-edited
-  /// preferences.json can still arrive in that state.
-  static func resolvedWidthCycle() -> [PaneWidthPreset] {
-    let user = PreferencesStore.shared.preferences.widthCyclePresets
-    if let user, !user.isEmpty { return user }
-    if user != nil {
-      logger.warning(
-        "[settings/widthCycle] preset list empty, falling back to default")
-    }
-    return defaultWidthCycle
+  private func setWidthAction(
+    _ id: String, _ fraction: ColumnWidthFraction, title: String
+  ) -> Action {
+    Action(
+      id: id, title: title,
+      handler: { [weak self] in self?.setFocusedColumnWidth(fraction) })
   }
 }

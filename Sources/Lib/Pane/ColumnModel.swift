@@ -1,5 +1,31 @@
 import AppKit
 
+/// A column's width as a share of its workspace's width. Four fixed
+/// shares rather than any number: the cycle, the drag's snapping and the
+/// saved session all compare them as values.
+public enum ColumnWidthFraction: String, Codable, CaseIterable, Sendable {
+  // Largest first: the order the cycle steps through.
+  case full = "1"
+  case twoThirds = "2/3"
+  case half = "1/2"
+  case third = "1/3"
+
+  public var value: CGFloat {
+    switch self {
+    case .full: 1
+    case .twoThirds: 2.0 / 3
+    case .half: 1.0 / 2
+    case .third: 1.0 / 3
+    }
+  }
+
+  /// The next share down, wrapping from the smallest back to the whole.
+  public var next: ColumnWidthFraction {
+    let all = Self.allCases
+    return all[(all.firstIndex(of: self)! + 1) % all.count]
+  }
+}
+
 /// A column in the horizontal scroll container, holding one or more vertically-stacked panes.
 @MainActor
 public final class ColumnModel {
@@ -16,9 +42,8 @@ public final class ColumnModel {
   /// then expresses the column's preferred width.
   public var widthConstraint: NSLayoutConstraint?
   /// Minimum-width floor enforced by Auto Layout regardless of which
-  /// path writes to `widthConstraint.constant` (drag handles, cycle-
-  /// width preset, session restore). Deactivated by the fold path so
-  /// the 30pt folded strip is allowed; reactivated on unfold.
+  /// path writes to `widthConstraint.constant`. Deactivated by the fold
+  /// path so the 30pt folded strip is allowed; reactivated on unfold.
   public var minimumWidthConstraint: NSLayoutConstraint?
   /// Height constraint pinning the column to its hosting workspace's
   /// stack view, with the constant set to `-(outerMargin * 2)` so the
@@ -27,21 +52,21 @@ public final class ColumnModel {
   /// this model. Live-updating the gap rewrites `constant` through
   /// this reference.
   public weak var heightPin: NSLayoutConstraint?
-  /// Currently applied width preset. nil = default fixed width.
-  public var currentPreset: PaneWidthPreset?
+  /// The share of its workspace's width the column takes. The constant on
+  /// ``widthConstraint`` is this resolved against the workspace, so the
+  /// fraction is what is kept; the points follow from it.
+  public var widthFraction: ColumnWidthFraction = .half
+  /// Set while the column's width is animating in from zero (a new column,
+  /// an undone close), so resolving the workspace's widths leaves that
+  /// constant to the animation. The animation resolves it when it ends.
+  var isAnimatingWidth = false
 
-  /// Whether the column is folded (collapsed to a narrow strip showing only title).
+  /// Whether the column is folded (collapsed to a narrow strip showing
+  /// only its title). ``widthFraction`` keeps the share it unfolds to.
   public var isFolded: Bool = false
-  /// Width before folding — used to restore on unfold.
-  public var unfoldedWidth: CGFloat = 0
-  /// The column's own width: the live one, or while folded the one it
-  /// unfolds to rather than the strip.
-  public var restingWidth: CGFloat? {
-    isFolded ? unfoldedWidth : widthConstraint?.constant
-  }
-  /// The width the column gets, not the one it asks for: a preset can
-  /// ask for less than the floor, which Auto Layout lifts it to (fold
-  /// turns the floor off for its strip).
+  /// The width the column gets, not the one it asks for: a constant below
+  /// the floor is lifted to it by Auto Layout (fold turns the floor off
+  /// for its strip).
   public var laidOutWidth: CGFloat? {
     guard let width = widthConstraint?.constant else { return nil }
     guard let floor = minimumWidthConstraint, floor.isActive else { return width }
@@ -51,10 +76,11 @@ public final class ColumnModel {
   /// Whether the column is pinned: lifted out of the horizontal scroll
   /// flow into a fixed leading overlay so it stays on screen while the
   /// other columns scroll *under* it (CSS `position: sticky`). At most
-  /// one column per workspace is pinned. A pinned column keeps its
-  /// width fixed (resize / fold are suppressed while pinned); the
-  /// `heightPin` to the stack is swapped for an overlay top/bottom pin
-  /// in `pinColumn`, and `unpinColumn` puts it back in the stack.
+  /// one column per workspace is pinned. A pinned column still resizes
+  /// and folds, but never to `.full`: its width is the leading reserve
+  /// the scrolling columns sit beside. The `heightPin` to the stack is
+  /// swapped for an overlay top/bottom pin in `pinColumn`, and
+  /// `unpinColumn` puts it back in the stack.
   /// Persisted across session restore via `SessionState.ColumnState.isPinned`.
   public var isPinned: Bool = false
   /// Overlay top / bottom / leading constraints active only while

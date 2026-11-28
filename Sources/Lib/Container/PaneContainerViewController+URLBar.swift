@@ -856,8 +856,8 @@ extension PaneContainerViewController {
       // (required) preempts it under user resize / cycle width.
       column.widthConstraint?.priority = NSLayoutConstraint.Priority(rawValue: 999)
       column.minimumWidthConstraint?.isActive = true
-      constraint.constant = column.unfoldedWidth
       column.isFolded = false
+      setWidthFraction(column.widthFraction, of: column)
       column.foldedLabelView.isHidden = true
       for sub in column.containerView.arrangedSubviews {
         sub.isHidden = false
@@ -900,14 +900,13 @@ extension PaneContainerViewController {
       // direct focus would.
       scrollToColumn(at: focusedColumnIndex)
     } else {
-      // Fold: save the current width, shrink the column, hide
+      // Fold: shrink the column (its share stays for the unfold), hide
       // panes + vertical handles. Promote `widthConstraint` to
       // `.required` so the fold target overrides the pane subtree's
       // intrinsic floor (URL bar buttons etc. ship at required
       // compression resistance). The matching demotion is in the
       // unfold branch above; without this priority swap fold cannot
       // actually shrink the column down to the strip width.
-      column.unfoldedWidth = constraint.constant
       column.minimumWidthConstraint?.isActive = false
       column.widthConstraint?.priority = .required
       constraint.constant = Self.foldedColumnWidth
@@ -940,18 +939,11 @@ extension PaneContainerViewController {
       columnId: column.id, singlePaneId: column.panes.first?.id)
   }
 
-  /// Restore a column to a folded state from a persisted session.
-  /// Differs from the fold branch of `toggleFold` by not capturing the
-  /// current `widthConstraint.constant` into `unfoldedWidth` — the
-  /// pre-fold width has already been preserved in the session file and
-  /// is being threaded back in. The width constraint itself is pinned
-  /// to `foldedColumnWidth` (rather than trusting the persisted
-  /// `width`) so a malformed session file with a non-narrow `width`
-  /// alongside `isFolded == true` still lands in a consistent visual
-  /// state.
-  public func applyRestoredFoldState(unfoldedWidth: CGFloat, to column: ColumnModel) {
+  /// Restore a column to a folded state from a persisted session: the
+  /// fold branch of `toggleFold` without its layout and focus passes,
+  /// which the restore runs once for the whole layout.
+  public func applyRestoredFoldState(to column: ColumnModel) {
     column.isFolded = true
-    column.unfoldedWidth = unfoldedWidth
     column.minimumWidthConstraint?.isActive = false
     // Promote to `.required` for the same reason `toggleFold` does
     // on the fold path — see that comment for the chain explanation.

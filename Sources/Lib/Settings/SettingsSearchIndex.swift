@@ -96,7 +96,6 @@ enum SettingsSearchIndex {
         "new pane", "browser pane", "blank page", "specific url", "terminal pane",
         "cwd", "working directory", "finder pane", "folder", "directory", "inherit",
         "specific folder", "split vertical", "duplicate", "new workspace",
-        "width", "column width", "same width",
       ]),
     SettingsSearchEntry(
       id: "general.navigation", title: "Navigation", tab: .general,
@@ -171,9 +170,6 @@ enum SettingsSearchIndex {
     SettingsSearchEntry(
       id: "appearance.corners", title: "Surface Corners", tab: .appearance,
       keywords: ["corner", "radius", "rounded", "sharp"]),
-    SettingsSearchEntry(
-      id: "appearance.width-cycle", title: "Cycle Width Presets", tab: .appearance,
-      keywords: ["width", "column width", "cycle width", "presets", "points", "fraction"]),
   ]
 
   /// Built from ``ShortcutCategory/allCases`` so the catalogue stays

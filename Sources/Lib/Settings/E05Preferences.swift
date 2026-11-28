@@ -105,15 +105,6 @@ public struct E05Preferences: Codable, Equatable, Sendable {
   /// hand-edited preferences file with a typo does not quarantine.
   public var adblockerCustomSources: [AdblockerCustomSource]?
 
-  /// Ordered list the Cycle Width action steps through. `nil` keeps
-  /// the built-in default (`PaneContainerViewController
-  /// .defaultWidthCycle`); an empty list also falls back to the
-  /// default with a warning so a hand-edited preferences file does
-  /// not permanently disable the action. Entries below the
-  /// `minPaneWidth` floor are still kept in cycle order — Auto Layout clamps them
-  /// silently via the column's minimum-width constraint.
-  public var widthCyclePresets: [PaneWidthPreset]?
-
   /// Identifier of the pane kind seeded into a freshly created
   /// workspace (see ``InitialPaneKindPreset``). `nil` defaults to the
   /// start page. Unknown values resolve back to start at the call site
@@ -154,14 +145,6 @@ public struct E05Preferences: Codable, Equatable, Sendable {
   /// roots at the home directory (the historical default); a non-empty
   /// path (`~` expanded at use) roots there instead.
   public var newFinderDirectory: String?
-
-  /// Whether a newly inserted column opens at the width of the column
-  /// the user is on rather than at the first Cycle Width preset. `nil`
-  /// / `false` keeps the preset behaviour. Inheriting is the width
-  /// analogue of the terminal cwd and finder root "Inherit" options:
-  /// once a row of columns has been sized to taste, a new one joining
-  /// at a different width is the odd one out.
-  public var inheritNewPaneWidth: Bool?
 
   /// Whether the pane under the pointer takes focus once the pointer
   /// and the workspace have both been still for a moment. `nil` /
@@ -206,7 +189,6 @@ public struct E05Preferences: Codable, Equatable, Sendable {
     adblockerAutoUpdateIntervalHours: Int? = nil,
     adblockerLastRefreshedAt: Date? = nil,
     adblockerCustomSources: [AdblockerCustomSource]? = nil,
-    widthCyclePresets: [PaneWidthPreset]? = nil,
     initialPaneKind: String? = nil,
     wrapPaneFocus: Bool? = nil,
     wrapWorkspaceSwitch: Bool? = nil,
@@ -214,7 +196,6 @@ public struct E05Preferences: Codable, Equatable, Sendable {
     splitPaneKind: String? = nil,
     newTerminalDirectory: String? = nil,
     newFinderDirectory: String? = nil,
-    inheritNewPaneWidth: Bool? = nil,
     focusPaneUnderCursor: Bool? = nil,
     restoreTerminalScrollback: Bool? = nil,
     claudeResumeCommand: String? = nil
@@ -234,7 +215,6 @@ public struct E05Preferences: Codable, Equatable, Sendable {
     self.adblockerAutoUpdateIntervalHours = adblockerAutoUpdateIntervalHours
     self.adblockerLastRefreshedAt = adblockerLastRefreshedAt
     self.adblockerCustomSources = adblockerCustomSources
-    self.widthCyclePresets = widthCyclePresets
     self.initialPaneKind = initialPaneKind
     self.wrapPaneFocus = wrapPaneFocus
     self.wrapWorkspaceSwitch = wrapWorkspaceSwitch
@@ -242,7 +222,6 @@ public struct E05Preferences: Codable, Equatable, Sendable {
     self.splitPaneKind = splitPaneKind
     self.newTerminalDirectory = newTerminalDirectory
     self.newFinderDirectory = newFinderDirectory
-    self.inheritNewPaneWidth = inheritNewPaneWidth
     self.focusPaneUnderCursor = focusPaneUnderCursor
     self.restoreTerminalScrollback = restoreTerminalScrollback
     self.claudeResumeCommand = claudeResumeCommand

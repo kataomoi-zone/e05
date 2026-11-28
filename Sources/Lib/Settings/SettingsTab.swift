@@ -4,8 +4,8 @@ import Foundation
 /// sidebar row order: About sits at the bottom by convention so the
 /// most-edited tabs (General first, then Appearance, then Terminal /
 /// Sites / Shortcuts / Content Blocker) stay near the top. Appearance
-/// sits right after General because its theme and pane-width presets
-/// are the settings most often reached for after the General defaults.
+/// sits right after General because its theme and pane look are the
+/// settings most often reached for after the General defaults.
 ///
 /// Lives in its own file rather than nested in ``SettingsRootView``
 /// because the cross-tab search index (``SettingsSearchIndex``) keys

@@ -54,3 +54,65 @@ struct ColumnWidthTests {
     #expect(width(1.0 / 2, base: 6) == nil)
   }
 }
+
+@Suite("ColumnWidthFraction")
+struct ColumnWidthFractionTests {
+  @Test("the cycle steps down through the shares and wraps to the whole")
+  func cycleOrder() {
+    #expect(ColumnWidthFraction.full.next == .twoThirds)
+    #expect(ColumnWidthFraction.twoThirds.next == .half)
+    #expect(ColumnWidthFraction.half.next == .third)
+    #expect(ColumnWidthFraction.third.next == .full)
+  }
+
+  @Test("a share is saved as the fraction it reads as")
+  func encoding() throws {
+    let data = try JSONEncoder().encode([ColumnWidthFraction.twoThirds])
+    #expect(String(decoding: data, as: UTF8.self) == #"["2\/3"]"#)
+    #expect(try JSONDecoder().decode([ColumnWidthFraction].self, from: data) == [.twoThirds])
+  }
+}
+
+@Suite("PaneContainerViewController.snappedFraction")
+struct SnappedFractionTests {
+  /// The plan's 1440pt window, sidebar pinned, no drawer.
+  private let roomy: [(fraction: ColumnWidthFraction, width: CGFloat)] = [
+    (.full, 1168), (.twoThirds, 776), (.half, 581), (.third, 385),
+  ]
+
+  private func snap(
+    _ requested: CGFloat, minimum: CGFloat = 0,
+    _ candidates: [(fraction: ColumnWidthFraction, width: CGFloat)]? = nil
+  ) -> ColumnWidthFraction? {
+    PaneContainerViewController.snappedFraction(
+      requestedWidth: requested, minimumWidth: minimum, candidates: candidates ?? roomy)
+  }
+
+  @Test("the share nearest the pointer wins")
+  func nearest() {
+    #expect(snap(700) == .twoThirds)
+    #expect(snap(500) == .half)
+    #expect(snap(100) == .third)
+    #expect(snap(2000) == .full)
+  }
+
+  @Test("a leading-edge pull keeps to shares the scroll can pay for")
+  func minimumFiltersBeforeNearest() {
+    // Started at 776 with 120pt of scroll: 656 is as narrow as it goes,
+    // and the nearest share to the pointer, 581, is below that.
+    #expect(snap(600, minimum: 656) == .twoThirds)
+  }
+
+  @Test("no share wide enough leaves the column alone")
+  func nothingFits() {
+    #expect(snap(600, minimum: 1200) == nil)
+  }
+
+  @Test("shares the floor squeezed together land on the largest")
+  func tiesGoToLargest() {
+    let squeezed: [(fraction: ColumnWidthFraction, width: CGFloat)] = [
+      (.full, 775), (.twoThirds, 514), (.half, 320), (.third, 320),
+    ]
+    #expect(snap(300, squeezed) == .half)
+  }
+}

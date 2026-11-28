@@ -3,26 +3,6 @@ import Testing
 
 @testable import E05Lib
 
-@Suite("PaneWidthPreset")
-struct PaneWidthPresetTests {
-  @Test("points equality")
-  func pointsEquality() {
-    #expect(PaneWidthPreset.points(80) == .points(80))
-    #expect(PaneWidthPreset.points(80) != .points(120))
-  }
-
-  @Test("fraction equality")
-  func fractionEquality() {
-    #expect(PaneWidthPreset.fraction(0.5) == .fraction(0.5))
-    #expect(PaneWidthPreset.fraction(0.5) != .fraction(0.333))
-  }
-
-  @Test("points and fraction are not equal")
-  func crossTypeInequality() {
-    #expect(PaneWidthPreset.points(80) != .fraction(0.5))
-  }
-}
-
 @Suite("PaneHeaderView")
 @MainActor
 struct PaneHeaderViewTests {

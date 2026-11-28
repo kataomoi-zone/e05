@@ -135,8 +135,6 @@ extension PaneContainerViewController {
       }
       if paneStates.isEmpty { continue }
 
-      let width = Double(column.widthConstraint?.constant ?? defaultPaneWidth)
-
       // Height ratios are computed against the first surviving pane
       // after the prune, not the original first pane, so the ratio
       // chain stays consistent with the column being restored.
@@ -162,11 +160,10 @@ extension PaneContainerViewController {
           id: column.id.string,
           panes: paneStates,
           focusedPaneIndex: clampedPaneFocus,
-          width: width,
           heightRatios: heightRatios,
           isFolded: column.isFolded,
-          unfoldedWidth: Double(column.unfoldedWidth),
-          isPinned: column.isPinned
+          isPinned: column.isPinned,
+          widthFraction: column.widthFraction
         ))
       keptColumnOriginalIndexes.append(colIdx)
     }
@@ -414,7 +411,9 @@ extension PaneContainerViewController {
         animated: false,
         id: columnId
       )
-      column.widthConstraint?.constant = CGFloat(colState.width)
+      // A column saved before widths were shares has none, and opens at
+      // half the window. The constant follows when the workspace is shown.
+      column.widthFraction = colState.widthFraction ?? .half
       // Direct assignment rather than `handleTitleChange`: restore
       // runs before the sidebar view is installed, and we don't
       // want the header overlay flash / window.title write /
@@ -475,10 +474,7 @@ extension PaneContainerViewController {
       // handled by the normal restore-focus path that runs later
       // (already keyed off `column.isFolded`).
       if colState.isFolded {
-        applyRestoredFoldState(
-          unfoldedWidth: CGFloat(colState.unfoldedWidth),
-          to: column
-        )
+        applyRestoredFoldState(to: column)
       }
       // Lift a persisted-pinned column into the leading overlay. The
       // VC isn't in the window hierarchy yet, but reparenting and the
