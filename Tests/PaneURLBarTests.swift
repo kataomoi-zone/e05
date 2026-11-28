@@ -130,6 +130,37 @@ struct PaneURLBarTests {
     #expect(navigated == nil)
   }
 
+  @Test("a bar at a pane's floor hides the trailing extension buttons that do not fit")
+  @MainActor func extensionButtonsOverflowHidden() {
+    let bar = PaneURLBar(frame: .zero)
+    bar.translatesAutoresizingMaskIntoConstraints = false
+    let buttons = (0..<5).map { _ in
+      let button = NSButton()
+      button.translatesAutoresizingMaskIntoConstraints = false
+      button.widthAnchor.constraint(equalToConstant: 22).isActive = true
+      bar.appendExtensionButton(button)
+      return button
+    }
+    // Pinned as a column's width is, just under required.
+    let width = bar.widthAnchor.constraint(
+      equalToConstant: PaneContainerViewController.minPaneWidth)
+    width.priority = .init(999)
+    width.isActive = true
+    bar.layoutSubtreeIfNeeded()
+    #expect(bar.frame.width == PaneContainerViewController.minPaneWidth)
+    let detached = bar.extensionsContainer.detachedViews
+    #expect(!detached.isEmpty)
+    #expect(detached.allSatisfy { view in buttons.suffix(detached.count).contains { $0 === view } })
+    // A rebuild of the row clears the hidden buttons too.
+    bar.showsExtensionsRow = false
+    #expect(bar.extensionsContainer.arrangedSubviews.isEmpty)
+    for button in buttons { bar.appendExtensionButton(button) }
+    bar.layoutSubtreeIfNeeded()
+    width.constant = 600
+    bar.layoutSubtreeIfNeeded()
+    #expect(bar.extensionsContainer.detachedViews.isEmpty)
+  }
+
   @Test("accepting a suggestion reports the chosen url for learning")
   @MainActor func acceptReportsLearning() {
     let bar = PaneURLBar(frame: .zero)

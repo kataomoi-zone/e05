@@ -454,6 +454,10 @@ public final class PaneURLBar: NSView, NSTextFieldDelegate, NSMenuDelegate {
     extensionsContainer.orientation = .horizontal
     extensionsContainer.spacing = 2
     extensionsContainer.translatesAutoresizingMaskIntoConstraints = false
+    // Below the URL field's floor, so a narrow pane drops the buttons
+    // that do not fit rather than growing to hold them.
+    extensionsContainer.setClippingResistancePriority(
+      Self.urlFieldFloorPriority - 1, for: .horizontal)
     addSubview(extensionsContainer)
 
     // Subscribe to controller-side state changes so install /
@@ -489,9 +493,19 @@ public final class PaneURLBar: NSView, NSTextFieldDelegate, NSMenuDelegate {
     let enabledEntries = ExtensionController.shared.loadedExtensions.filter { $0.isEnabled }
     for entry in enabledEntries where entry.isPinned {
       let button = makeExtensionActionButton(for: entry)
-      extensionsContainer.addArrangedSubview(button)
+      appendExtensionButton(button)
       extensionButtons[entry.sourceURL] = button
     }
+  }
+
+  /// Add `button` at the end of the extensions row. Those that do not fit
+  /// the bar go from the end, so the leading ones stay.
+  func appendExtensionButton(_ button: NSView) {
+    extensionsContainer.addArrangedSubview(button)
+    let rank = Float(extensionsContainer.arrangedSubviews.count)
+    extensionsContainer.setVisibilityPriority(
+      .init(rawValue: NSStackView.VisibilityPriority.detachOnlyIfNecessary.rawValue - rank),
+      for: button)
   }
 
   /// Action-row button for a single pinned extension. Click triggers
@@ -555,6 +569,13 @@ public final class PaneURLBar: NSView, NSTextFieldDelegate, NSMenuDelegate {
   /// zoom-indicator buttons so the row reads as a single rhythm of
   /// 22pt squares.
   private static let extensionButtonSize: CGFloat = 22
+
+  /// Below everything else the bar takes part in, a pane's width and the
+  /// zoom indicator's text among them: the floor only settles whether the
+  /// field or an extension button gives way first, and the bar's fitting
+  /// width counts neither.
+  private static let urlFieldFloorPriority =
+    NSLayoutConstraint.Priority.fittingSizeCompression - 1
 
   @objc private func extensionAction(_ sender: NSButton) {
     // Reverse-lookup keeps the URL out of the button's identifier
@@ -701,6 +722,12 @@ public final class PaneURLBar: NSView, NSTextFieldDelegate, NSMenuDelegate {
     urlFieldLeadingToReload = urlToReload
     urlFieldLeadingToMute = urlToMute
 
+    // The field has no width of its own, so without a floor it would
+    // shrink to nothing before an extension button gave way. A pane at
+    // its own floor with the zoom shown still takes the field below it.
+    let urlFieldFloor = urlField.widthAnchor.constraint(greaterThanOrEqualToConstant: 120)
+    urlFieldFloor.priority = Self.urlFieldFloorPriority
+
     NSLayoutConstraint.activate([
       backButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
       backButton.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -727,6 +754,7 @@ public final class PaneURLBar: NSView, NSTextFieldDelegate, NSMenuDelegate {
       ),
       urlField.centerYAnchor.constraint(equalTo: centerYAnchor),
       urlField.heightAnchor.constraint(equalToConstant: 22),
+      urlFieldFloor,
 
       extensionsContainer.centerYAnchor.constraint(equalTo: centerYAnchor),
 
