@@ -104,6 +104,9 @@ extension PaneContainerViewController {
         }
       }
     }
+    // The widths hang on the gap too (each column pays for one handle): a
+    // pass of the container's own lets `viewWillLayout` resolve them.
+    view.needsLayout = true
     view.layoutSubtreeIfNeeded()
   }
 }

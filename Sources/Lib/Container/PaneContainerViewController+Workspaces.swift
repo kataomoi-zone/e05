@@ -197,6 +197,12 @@ extension PaneContainerViewController {
       if fromVC !== self.currentWorkspaceVC {
         fromVC.view.isHidden = true
       }
+      // Layout passes during the slide left the widths alone; catch up
+      // with a window resized meanwhile. Only the last slide's workspace
+      // is on screen — a taken-over one's clean-up runs inside this one's.
+      if generation == self.workspaceSlideGeneration {
+        self.relayoutColumns(in: toVC)
+      }
     }
     workspaceSlide = WorkspaceSlide(
       generation: generation,
@@ -1565,22 +1571,26 @@ extension PaneContainerViewController {
   /// and before the restored window first appears (nothing is laid out yet,
   /// and the anchor is still the one read from the session).
   func noteScrollAnchor(of vc: WorkspaceViewController) {
-    guard !isPaneMapOpen, pendingInitialFocus == nil,
-      vc.scrollView.contentView.bounds.width > 0
+    guard !isPaneMapOpen, pendingInitialFocus == nil, let anchor = scrollAnchor(of: vc)
     else { return }
+    vc.workspace.scrollAnchor = anchor
+  }
+
+  /// Where `vc`'s strip is scrolled to now, read off its clip view and the
+  /// frames its columns have. Nil before it has been laid out or with no
+  /// columns.
+  func scrollAnchor(of vc: WorkspaceViewController) -> ScrollAnchor? {
+    guard vc.scrollView.contentView.bounds.width > 0 else { return nil }
     let band = logicalBand(in: vc)
     // A pinned column sits in the overlay, its frame not in the strip's
     // coordinates, and it is on screen wherever the strip is scrolled.
     let workspace = vc.workspace
     let strip = workspace.columns.filter { !$0.isPinned }
     let focused = workspace.columns[safe: workspace.focusedColumnIndex]
-    guard
-      let anchor = Self.scrollAnchor(
-        columns: strip.map { ($0.id.string, $0.containerView.frame) },
-        focusedIndex: strip.firstIndex { $0 === focused } ?? -1,
-        bandMinX: band.minX, bandMaxX: band.maxX)
-    else { return }
-    workspace.scrollAnchor = anchor
+    return Self.scrollAnchor(
+      columns: strip.map { ($0.id.string, $0.containerView.frame) },
+      focusedIndex: strip.firstIndex { $0 === focused } ?? -1,
+      bandMinX: band.minX, bandMaxX: band.maxX)
   }
 
   /// The anchor for a strip whose visible band runs from `bandMinX` to
@@ -1614,15 +1624,54 @@ extension PaneContainerViewController {
   /// anchor stops being the position and the clip view's origin takes
   /// over, and before the pane map shows every workspace at once.
   ///
-  /// The anchor's column may have gone while the workspace was out of
-  /// sight, and a session from before anchors has none: either way the
-  /// strip starts at its leading end with the focused column brought into
-  /// view.
+  /// Runs whatever has changed: a workspace out of sight keeps the widths
+  /// it was left with, however the window has been resized since, so
+  /// a live resize only lays out the one on screen.
   func resolveLayout(in vc: WorkspaceViewController) {
     // Nothing to measure against before the window has a width.
     guard view.bounds.width > 0 else { return }
+    // `vc`'s own frame comes from the container's constraints; settle it
+    // first, so a window resized while the workspace was hidden gives the
+    // clip view the width the anchor is measured against.
+    view.layoutSubtreeIfNeeded()
     resolveColumnWidths(in: vc)
     vc.view.layoutSubtreeIfNeeded()
+    applyScrollAnchor(vc.workspace.scrollAnchor, in: vc)
+  }
+
+  /// Whether any column in `vc` has a constant other than its share
+  /// resolves to now: the window, the sidebar, the gap or the display's
+  /// scale has changed since it was written, or it was made before the
+  /// window had a width. A column animating its width in is the
+  /// animation's.
+  func columnWidthsAreStale(in vc: WorkspaceViewController) -> Bool {
+    vc.workspace.columns.contains { column in
+      // A folded column's strip is not its share.
+      guard !column.isAnimatingWidth, !column.isFolded,
+        let width = resolvedWidth(column.widthFraction)
+      else { return false }
+      return column.widthConstraint?.constant != width
+    }
+  }
+
+  /// Bring the workspace on screen in `vc` up to the width it is shown at,
+  /// in one go: the anchor from where the strip is now, the widths, the
+  /// layout, then the scroll back from the anchor. For callers outside a
+  /// layout pass; inside one, `viewWillLayout` and `viewDidLayout` split it
+  /// so the pass in progress does the laying out.
+  func relayoutColumns(in vc: WorkspaceViewController) {
+    guard columnWidthsAreStale(in: vc) else { return }
+    let anchor = scrollAnchor(of: vc)
+    resolveColumnWidths(in: vc)
+    vc.view.layoutSubtreeIfNeeded()
+    applyScrollAnchor(anchor, in: vc)
+  }
+
+  /// Scroll `vc`'s laid-out strip to `anchor`, and bring the focused column
+  /// back inside the band if it was inside when the anchor was taken. With
+  /// no anchor, or one whose column has gone, the strip starts at its
+  /// leading end with the focused column brought into view.
+  func applyScrollAnchor(_ anchor: ScrollAnchor?, in vc: WorkspaceViewController) {
     let workspace = vc.workspace
     let clip = vc.scrollView.contentView
     let comp = hoverPeekScrollCompensation
@@ -1632,7 +1681,7 @@ extension PaneContainerViewController {
       $0.isPinned ? nil : $0
     }
     var mode: ColumnScrollMode? = .frameIn
-    if let anchor = workspace.scrollAnchor,
+    if let anchor,
       let column = workspace.columns.first(where: {
         $0.id.string == anchor.columnId && !$0.isPinned
       })

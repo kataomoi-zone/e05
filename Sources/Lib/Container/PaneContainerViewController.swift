@@ -355,6 +355,19 @@ public final class PaneContainerViewController: NSViewController {
     installKeyEventMonitor()
     installMouseMovedMonitor()
     setupCommandPalette()
+    // Widths are floored to the display's pixels, so a move to a display
+    // of another scale leaves them half a pixel out. The root is a plain
+    // `NSView`, which has no `viewDidChangeBackingProperties` to override.
+    NotificationCenter.default.addObserver(
+      forName: NSWindow.didChangeBackingPropertiesNotification, object: nil, queue: .main
+    ) { [weak self] note in
+      let changed = (note.object as AnyObject?).map(ObjectIdentifier.init)
+      MainActor.assumeIsolated {
+        guard let self, let window = self.view.window, changed == ObjectIdentifier(window)
+        else { return }
+        self.view.needsLayout = true
+      }
+    }
 
     var initiallyPinned = false
     var initiallyCollapsedIds: [String] = []
@@ -923,35 +936,52 @@ public final class PaneContainerViewController: NSViewController {
   }
 
   private var isUpdatingLayout = false
+  /// Taken in `viewWillLayout` from the strip on screen, before its widths
+  /// change, and spent in the `viewDidLayout` of the same pass.
+  private var anchorForWidthChange: (vc: WorkspaceViewController, anchor: ScrollAnchor?)?
+
+  /// The columns follow the width they are shown at: a share of the
+  /// window rather than a number of points. Only the workspace on screen
+  /// is laid out here — the others catch up when shown (`resolveLayout`),
+  /// so a live resize does not re-lay every hidden browser each frame.
+  ///
+  /// The constants are written here and the scroll in `viewDidLayout`:
+  /// the widths come from the window and the sidebar's state alone, so
+  /// they can go in before this pass lays out, and the scroll has to wait
+  /// for the frames it is measured against. Writing the widths after the
+  /// pass would run a second one every time.
+  ///
+  /// Left alone while something else owns the layout: a workspace slide
+  /// (its end lays out the workspace it lands on), a sidebar slide, the
+  /// pane map (its rows are not the window's width), and a restored window
+  /// that has not appeared yet (`viewDidAppear` resolves it from the
+  /// session's anchor, which the strip, not yet scrolled, would overwrite).
+  public override func viewWillLayout() {
+    super.viewWillLayout()
+    guard view.bounds.width > 0, !isAnimatingWorkspaceSwitch, !isAnimatingSidebar,
+      !isPaneMapOpen, pendingInitialFocus == nil, anchorForWidthChange == nil
+    else { return }
+    let vc = currentWorkspaceVC
+    guard vc.isViewLoaded, columnWidthsAreStale(in: vc) else { return }
+    anchorForWidthChange = (vc, scrollAnchor(of: vc))
+    resolveColumnWidths(in: vc)
+  }
 
   public override func viewDidLayout() {
     super.viewDidLayout()
     guard !isUpdatingLayout else { return }
     isUpdatingLayout = true
-    // Refresh every workspace's column widths, not just the current
-    // one. Sidebar reveal/hide shifts every workspace VC's leading,
-    // so a non-current workspace with a `.fraction` preset would
-    // otherwise keep its width frozen at the old visibleWidth (e.g.
-    // pinned-sidebar value) until the next time it becomes current
-    // AND the layout engine happens to re-run. That manifested as a
-    // broken aspect ratio when ⌘B + Ctrl+Tab were mashed: the
-    // workspace that was mid-switch got its column stranded at the
-    // narrower, pinned-width value.
+    if let pending = anchorForWidthChange {
+      anchorForWidthChange = nil
+      // The container's own pass leaves its descendants at last pass's
+      // frames until they lay out in turn; the scroll needs the new ones,
+      // and so does the loop below.
+      pending.vc.view.layoutSubtreeIfNeeded()
+      applyScrollAnchor(pending.anchor, in: pending.vc)
+    }
     for vc in workspaceVCs where vc.isViewLoaded {
-      // `.fraction` is intentionally not re-evaluated here. Cycle
-      // Width resolves the fraction to an absolute point value at
-      // press time (against the visible region minus the perimeter)
-      // and writes that to the constraint; from then on the column
-      // stays at its committed width. A pane is a live HTML / terminal
-      // surface and any width churn from a sidebar peek or a window
-      // resize would re-flow the page or thrash the terminal cell
-      // grid, which is worse than letting the column extend past the
-      // visible region (scrolling reaches the rest).
-      //
-      // The `setFrameSize` poke below is a separate concern — it
-      // re-syncs each pane's host view with its own frame so the
-      // terminal surface metric stays in step with any layout pass,
-      // independent of the column width preset.
+      // Re-sync each pane's host view with its own frame so the terminal
+      // surface metric stays in step with any layout pass.
       for column in vc.workspace.columns {
         for pane in column.panes {
           pane.containerView.setFrameSize(pane.containerView.frame.size)
