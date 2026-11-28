@@ -1329,15 +1329,9 @@ extension PaneContainerViewController {
   /// computation runs in logical coordinates. A pinned sidebar reserves
   /// its inset for real (no compensation is active then), so it is
   /// honoured and `logical == live`.
-  ///
-  /// `vc` defaults to the current workspace; resolving a workspace about to
-  /// be shown passes its own.
   func computeScrollTargetX(
-    for column: ColumnModel, mode: ColumnScrollMode = .frameIn,
-    in vc: WorkspaceViewController? = nil
+    for column: ColumnModel, mode: ColumnScrollMode = .frameIn
   ) -> CGFloat? {
-    let vc = vc ?? currentWorkspaceVC
-    let scrollView = vc.scrollView
     let columnFrame = column.containerView.frame
     let insets = scrollView.contentInsets
     let comp = hoverPeekScrollCompensation
@@ -1348,7 +1342,7 @@ extension PaneContainerViewController {
       columnMinX: columnFrame.minX,
       columnWidth: columnFrame.width,
       visibleWidth: scrollView.contentView.bounds.width,
-      contentWidth: vc.stackView.frame.width,
+      contentWidth: stackView.frame.width,
       insetLeft: insetLeft,
       insetRight: comp != 0 ? 0 : insets.right,
       gap: WorkspaceViewController.outerMargin)

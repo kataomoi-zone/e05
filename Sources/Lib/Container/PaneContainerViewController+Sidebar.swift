@@ -203,6 +203,10 @@ extension PaneContainerViewController {
     // otherwise. Leave the map first. Nothing here is reached during the
     // close: it restores the insets through `applyLeadingInset(in:)`.
     if isPaneMapOpen { closePaneMap() }
+    // A slide still running ends where it was going first, whichever way
+    // this transition moves things: both would write the same insets and
+    // origin.
+    finishRunningSidebarSlide()
 
     // The find bar floats centered at the pane bottom and the
     // sidebar slides in from the leading edge — they no longer
@@ -235,6 +239,17 @@ extension PaneContainerViewController {
     let newCompensation: CGFloat = (state == .hoverPeek) ? Self.sidebarWidth : 0
     let scrollDelta = newCompensation - hoverPeekScrollCompensation
     let insetDelta = pinnedInset - currentLeadingInset
+
+    // Pinning and unpinning change what the column shares are shares of
+    // (`columnBaseWidth`); a peek does not. The workspace on screen
+    // takes its new widths now, the others when shown. The anchor is read
+    // before the compensation below moves on, which its band is measured
+    // with. A restored window that has not appeared is resolved from the
+    // session instead.
+    let reserveChanges =
+      pinnedInset - newCompensation != currentLeadingInset - hoverPeekScrollCompensation
+    let widthVC = reserveChanges && pendingInitialFocus == nil ? currentWorkspaceVC : nil
+    let widthAnchor = widthVC.flatMap { scrollAnchor(of: $0) }
     hoverPeekScrollCompensation = newCompensation
     currentLeadingInset = pinnedInset
 
@@ -256,6 +271,13 @@ extension PaneContainerViewController {
       }
       compensatePeekScroll(by: scrollDelta)
       settlePeekTrailingReserve()
+      // After the reserve has settled: the scroll is measured against the
+      // range the strip will keep.
+      if let widthVC {
+        resolveColumnWidths(in: widthVC)
+        widthVC.view.layoutSubtreeIfNeeded()
+        applyScrollAnchor(widthAnchor, in: widthVC)
+      }
       view.layoutSubtreeIfNeeded()
       completion?()
       return
@@ -287,6 +309,12 @@ extension PaneContainerViewController {
       }
       // Before anything moves, whichever branch below does the moving.
       self.growPeekTrailingReserve()
+      if let widthVC {
+        self.slideSidebarResizingColumns(
+          to: sidebarConst, pinnedInset: pinnedInset, scrollDelta: scrollDelta,
+          in: widthVC, anchor: widthAnchor, completion: completion)
+        return
+      }
       if snapContent {
         // `.hoverPeek` transitions only — the inset/origin shifts
         // cancel visually, so we snap them synchronously and let the
@@ -342,10 +370,191 @@ extension PaneContainerViewController {
             // Only now: the reserve that was widened for this transition
             // is what the origin travelled through, animated or not.
             self.settlePeekTrailingReserve()
+            // Layout passes during the slide left the widths alone; catch
+            // up with a window resized meanwhile.
+            self.relayoutColumns(in: self.currentWorkspaceVC)
             completion?()
           }
         })
     }
+  }
+
+  /// End a sidebar slide still running at the state it was heading for.
+  private func finishRunningSidebarSlide() {
+    sidebarSlideTimer?.invalidate()
+    sidebarSlideTimer = nil
+    finishSidebarSlide?()
+  }
+
+  /// Slide the sidebar in or out while the workspace on screen resizes its
+  /// columns to the new width, every frame of it, the way a live window
+  /// resize does: each pane is laid out at each width on the way, so the
+  /// dividers glide, the strip's far edge stays where it is, and nothing
+  /// is drawn at a size it does not have.
+  ///
+  /// Driven by hand rather than through an animation group: a group
+  /// either tweens only the drawn frames, leaving a pane's content at its
+  /// final size inside a frame still on its way there, or animates each
+  /// property on its own clock, where the scroll, the inset and the widths
+  /// drift apart and the clip view clamps the scroll against a strip
+  /// width from another frame. Here the sidebar, the widths, the insets
+  /// and the scroll are all written from the one progress value, so every
+  /// frame is a layout that holds together.
+  ///
+  /// The other workspaces are out of sight and take their end state at
+  /// once; they lay out their widths when shown.
+  private func slideSidebarResizingColumns(
+    to sidebarConst: CGFloat, pinnedInset: CGFloat, scrollDelta: CGFloat,
+    in vc: WorkspaceViewController, anchor: ScrollAnchor?,
+    completion: (@MainActor @Sendable () -> Void)?
+  ) {
+    // One queued before the previous slide's timer started.
+    finishRunningSidebarSlide()
+
+    for other in workspaceVCs where other !== vc {
+      other.scrollView.contentInsets.left = pinnedInset + pinnedColumnReserve(in: other)
+      pinnedColumn(in: other)?.pinLeadingConstraint?.constant = pinnedOverlayLeading()
+      if scrollDelta != 0 {
+        var origin = other.scrollView.contentView.bounds.origin
+        origin.x += scrollDelta
+        other.scrollView.contentView.setBoundsOrigin(origin)
+      }
+    }
+
+    let columns = vc.workspace.columns
+    let fromWidths = columns.map { $0.widthConstraint?.constant ?? 0 }
+    // A folded column keeps its strip.
+    let toWidths = columns.map { column in
+      column.isAnimatingWidth || column.isFolded
+        ? column.widthConstraint?.constant ?? 0
+        : resolvedWidth(column.widthFraction) ?? column.widthConstraint?.constant ?? 0
+    }
+    let scrollView = vc.scrollView
+    let clip = scrollView.contentView
+    let fromInsets = scrollView.contentInsets
+    // The trailing reserve lands on its target: measured against the
+    // widened one, the scroll would end where the reserve settling then
+    // clamps it away.
+    // A pinned column is out of the strip, and its new width is the
+    // reserve the strip lands against.
+    let laidOut = zip(columns, toWidths).map {
+      ($0, $0.isFolded ? $1 : max($1, Self.minPaneWidth))
+    }
+    let pinned = laidOut.first { $0.0.isPinned }
+    let strip = laidOut.filter { !$0.0.isPinned }
+    var toInsets = fromInsets
+    toInsets.left = pinnedInset + (pinned.map { $0.1 + WorkspaceViewController.outerMargin } ?? 0)
+    toInsets.right = peekTrailingInset
+    let pinLeading = pinned?.0.pinLeadingConstraint
+    let fromPinLeading = pinLeading?.constant ?? 0
+    let toPinLeading = pinnedOverlayLeading()
+    let fromOrigin = clip.bounds.origin.x
+    let focused = vc.workspace.columns[safe: vc.workspace.focusedColumnIndex]
+    let toOrigin = Self.anchoredOrigin(
+      anchor: anchor,
+      columns: strip.map { ($0.0.id.string, $0.1) },
+      focusedIndex: strip.firstIndex { $0.0 === focused } ?? -1,
+      perimeter: WorkspaceViewController.outerMargin,
+      handle: PaneResizeHandle.handleSize,
+      clipWidth: clip.bounds.width,
+      insetLeft: toInsets.left, insetRight: toInsets.right)
+    let fromSidebar = sidebarLeadingConstraint?.constant ?? sidebarConst
+
+    func lerp(_ a: CGFloat, _ b: CGFloat, _ p: CGFloat) -> CGFloat { a + (b - a) * p }
+    let apply: @MainActor (CGFloat) -> Void = { [weak self] p in
+      guard let self else { return }
+      self.sidebarLeadingConstraint?.constant = lerp(fromSidebar, sidebarConst, p)
+      // A column animating its width in is left to that animation.
+      for (i, column) in columns.enumerated() where !column.isAnimatingWidth {
+        column.widthConstraint?.constant = lerp(fromWidths[i], toWidths[i], p)
+      }
+      scrollView.contentInsets = NSEdgeInsets(
+        top: fromInsets.top, left: lerp(fromInsets.left, toInsets.left, p),
+        bottom: fromInsets.bottom, right: lerp(fromInsets.right, toInsets.right, p))
+      pinLeading?.constant = lerp(fromPinLeading, toPinLeading, p)
+      self.view.layoutSubtreeIfNeeded()
+      clip.setBoundsOrigin(NSPoint(x: lerp(fromOrigin, toOrigin, p), y: 0))
+      scrollView.reflectScrolledClipView(clip)
+    }
+    finishSidebarSlide = { [weak self] in
+      guard let self else { return }
+      self.finishSidebarSlide = nil
+      apply(1)
+      self.settlePeekTrailingReserve()
+      // Layout passes during the slide left the widths alone; catch up
+      // with a window resized meanwhile.
+      self.relayoutColumns(in: self.currentWorkspaceVC)
+      completion?()
+    }
+
+    let start = CACurrentMediaTime()
+    let duration = Self.sidebarAnimationDuration
+    let timer = Timer(timeInterval: 1.0 / 120, repeats: true) { [weak self] timer in
+      let done = MainActor.assumeIsolated { () -> Bool in
+        guard let self else { return true }
+        let t = min(1, (CACurrentMediaTime() - start) / duration)
+        guard t < 1 else {
+          self.sidebarSlideTimer = nil
+          self.finishSidebarSlide?()
+          return true
+        }
+        apply(Self.easeOut(t))
+        return false
+      }
+      if done { timer.invalidate() }
+    }
+    sidebarSlideTimer = timer
+    RunLoop.main.add(timer, forMode: .common)
+  }
+
+  /// The ease-out curve `CAMediaTimingFunction(name: .easeOut)` draws, the
+  /// cubic Bézier through (0, 0), (0, 0), (0.58, 1), (1, 1), at time `t`.
+  nonisolated static func easeOut(_ t: CGFloat) -> CGFloat {
+    // x(s) = 1.74 s²(1 − s) + s³ rises monotonically; find the s at t.
+    var low: CGFloat = 0
+    var high: CGFloat = 1
+    for _ in 0..<30 {
+      let s = (low + high) / 2
+      if 1.74 * s * s * (1 - s) + s * s * s < t { low = s } else { high = s }
+    }
+    let s = (low + high) / 2
+    return 3 * s * s - 2 * s * s * s
+  }
+
+  /// Where a strip whose columns have `columns`' widths is scrolled to for
+  /// `anchor`, in the clip view's coordinates: the same placement
+  /// `applyScrollAnchor` makes against a laid-out strip, worked out before
+  /// the strip gets there so a slide can head for it.
+  nonisolated static func anchoredOrigin(
+    anchor: ScrollAnchor?, columns: [(id: String, width: CGFloat)], focusedIndex: Int,
+    perimeter: CGFloat, handle: CGFloat, clipWidth: CGFloat,
+    insetLeft: CGFloat, insetRight: CGFloat
+  ) -> CGFloat {
+    var x = perimeter
+    var frames: [CGRect] = []
+    for column in columns {
+      frames.append(CGRect(x: x, y: 0, width: column.width, height: 1))
+      x += column.width + handle
+    }
+    let contentWidth = x
+    let maxOrigin = max(-insetLeft, contentWidth - clipWidth + insetRight)
+    func clamp(_ origin: CGFloat) -> CGFloat { min(max(origin, -insetLeft), maxOrigin) }
+
+    var origin = -insetLeft
+    var mode: ColumnScrollMode? = .frameIn
+    if let anchor, let index = columns.firstIndex(where: { $0.id == anchor.columnId }) {
+      origin = clamp(bandMinX(for: anchor, columnFrame: frames[index]) - insetLeft)
+      mode = anchor.focusSeated ? .settle : nil
+    }
+    if let mode, let focused = frames[safe: focusedIndex],
+      let target = columnScrollTargetX(
+        mode: mode, currentX: origin, columnMinX: focused.minX, columnWidth: focused.width,
+        visibleWidth: clipWidth, contentWidth: contentWidth,
+        insetLeft: insetLeft, insetRight: insetRight, gap: perimeter)
+    {
+      origin = target
+    }
+    return origin
   }
 
   /// Toggle the traffic lights in sync with the sidebar reveal.

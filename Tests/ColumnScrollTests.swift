@@ -296,3 +296,50 @@ struct ScrollAnchorTests {
     #expect(PaneContainerViewController.bandMinX(for: a, columnFrame: narrowed) == 732)
   }
 }
+
+@Suite("PaneContainerViewController sidebar slide")
+struct SidebarSlideTests {
+  @Test("the ease-out curve starts and ends where the slide does, and only rises")
+  func easeOutShape() {
+    #expect(abs(PaneContainerViewController.easeOut(0)) < 0.0001)
+    #expect(abs(PaneContainerViewController.easeOut(1) - 1) < 0.0001)
+    var last: CGFloat = 0
+    for step in 1...20 {
+      let value = PaneContainerViewController.easeOut(CGFloat(step) / 20)
+      #expect(value >= last)
+      last = value
+    }
+    // Ease-out runs ahead of linear time.
+    #expect(PaneContainerViewController.easeOut(0.5) > 0.5)
+  }
+
+  /// Two 558pt columns behind a pinned sidebar on a 1394pt clip view.
+  private func origin(
+    anchor: ScrollAnchor?, focused: Int = 1, widths: [CGFloat] = [558, 558]
+  ) -> CGFloat {
+    PaneContainerViewController.anchoredOrigin(
+      anchor: anchor,
+      columns: widths.enumerated().map { ("c\($0.offset)", $0.element) },
+      focusedIndex: focused, perimeter: 6, handle: 6, clipWidth: 1394,
+      insetLeft: 260, insetRight: 0)
+  }
+
+  @Test("a strip that fits starts at its leading end, past the sidebar")
+  func fitsAtLeadingEnd() {
+    let a = ScrollAnchor(columnId: "c0", offset: -6, focusSeated: true)
+    #expect(origin(anchor: a) == -260)
+  }
+
+  @Test("the anchor's column keeps its distance from the band's leading edge")
+  func keepsAnchor() {
+    let a = ScrollAnchor(columnId: "c1", offset: -6, focusSeated: false)
+    // Three columns so the strip can scroll: c1 starts at 570.
+    let got = origin(anchor: a, widths: [558, 558, 558])
+    #expect(abs(got - (570 - 6 - 260)) < 0.001)
+  }
+
+  @Test("no anchor: the leading end, with the focused column framed in")
+  func noAnchor() {
+    #expect(origin(anchor: nil, focused: 0) == -260)
+  }
+}

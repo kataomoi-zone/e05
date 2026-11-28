@@ -1547,19 +1547,26 @@ extension PaneContainerViewController {
 
   // MARK: - Scroll anchor
 
-  /// The band of `vc`'s document the columns are framed in, in logical
-  /// coordinates: the hover-peek compensation stripped and, during a peek,
-  /// the insets it brings ignored, as ``computeScrollTargetX(for:mode:in:)``
-  /// reads them.
-  private func logicalBand(in vc: WorkspaceViewController) -> (
+  /// The part of `vc`'s document the user sees, as document x: from the
+  /// clip view's origin, less a pinned sidebar on the leading side.
+  ///
+  /// Read off the origin as it is, without the hover-peek compensation
+  /// taken out. Revealing a peek leaves the strip where it was on screen
+  /// (the inset it adds and the compensation cancel), so this is the same
+  /// band before, during and after one, and an anchor taken in a peek
+  /// lands where it was seen once the sidebar is pinned or gone. The
+  /// peek's own reserves are overlay, not chrome, and are left out.
+  private func visibleBand(in vc: WorkspaceViewController) -> (
     minX: CGFloat, maxX: CGFloat, insetLeft: CGFloat
   ) {
-    let comp = hoverPeekScrollCompensation
+    let peeking = hoverPeekScrollCompensation != 0
     let insets = vc.scrollView.contentInsets
-    let insetLeft = comp != 0 ? 0 : insets.left
-    let insetRight = comp != 0 ? 0 : insets.right
+    // A peek's inset is compensated in the origin; a pinned column's
+    // reserve inside it is not.
+    let insetLeft = insets.left - hoverPeekScrollCompensation
+    let insetRight = peeking ? 0 : insets.right
     let clip = vc.scrollView.contentView.bounds
-    let minX = clip.origin.x - comp + insetLeft
+    let minX = clip.origin.x + insetLeft
     return (minX, minX + clip.width - insetLeft - insetRight, insetLeft)
   }
 
@@ -1581,7 +1588,7 @@ extension PaneContainerViewController {
   /// columns.
   func scrollAnchor(of vc: WorkspaceViewController) -> ScrollAnchor? {
     guard vc.scrollView.contentView.bounds.width > 0 else { return nil }
-    let band = logicalBand(in: vc)
+    let band = visibleBand(in: vc)
     // A pinned column sits in the overlay, its frame not in the strip's
     // coordinates, and it is on screen wherever the strip is scrolled.
     let workspace = vc.workspace
@@ -1674,8 +1681,7 @@ extension PaneContainerViewController {
   func applyScrollAnchor(_ anchor: ScrollAnchor?, in vc: WorkspaceViewController) {
     let workspace = vc.workspace
     let clip = vc.scrollView.contentView
-    let comp = hoverPeekScrollCompensation
-    let insetLeft = logicalBand(in: vc).insetLeft
+    let insetLeft = visibleBand(in: vc).insetLeft
     // A pinned column is on screen wherever the strip rests.
     let focused = workspace.columns[safe: workspace.focusedColumnIndex].flatMap {
       $0.isPinned ? nil : $0
@@ -1687,15 +1693,29 @@ extension PaneContainerViewController {
       })
     {
       let bandMinX = Self.bandMinX(for: anchor, columnFrame: column.containerView.frame)
-      clip.setBoundsOrigin(NSPoint(x: bandMinX - insetLeft + comp, y: 0))
+      clip.setBoundsOrigin(NSPoint(x: bandMinX - insetLeft, y: 0))
       mode = anchor.focusSeated ? .settle : nil
     } else {
-      clip.setBoundsOrigin(NSPoint(x: -insetLeft + comp, y: 0))
+      clip.setBoundsOrigin(NSPoint(x: -insetLeft, y: 0))
     }
+    // Against the same band the anchor was placed in, not through
+    // `computeScrollTargetX`, which measures a peek's band from the origin
+    // less the compensation and would put a peek's settle a sidebar's
+    // width off the anchor.
+    let band = visibleBand(in: vc)
     if let mode, let focused,
-      let logicalX = computeScrollTargetX(for: focused, mode: mode, in: vc)
+      let x = Self.columnScrollTargetX(
+        mode: mode,
+        currentX: clip.bounds.origin.x,
+        columnMinX: focused.containerView.frame.minX,
+        columnWidth: focused.containerView.frame.width,
+        visibleWidth: clip.bounds.width,
+        contentWidth: vc.stackView.frame.width,
+        insetLeft: band.insetLeft,
+        insetRight: clip.bounds.width - (band.maxX - clip.bounds.origin.x),
+        gap: WorkspaceViewController.outerMargin)
     {
-      clip.setBoundsOrigin(NSPoint(x: logicalX + comp, y: 0))
+      clip.setBoundsOrigin(NSPoint(x: x, y: 0))
     }
     vc.scrollView.reflectScrolledClipView(clip)
   }

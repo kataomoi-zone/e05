@@ -839,6 +839,12 @@ public final class PaneContainerViewController: NSViewController {
   var workspaceSlide: WorkspaceSlide?
   var workspaceSlideGeneration = 0
 
+  /// A sidebar slide that is resizing the columns frame by frame
+  /// (`slideSidebarResizingColumns`), and how to end it, so a slide started
+  /// before it ends can finish it first.
+  var sidebarSlideTimer: Timer?
+  var finishSidebarSlide: (@MainActor () -> Void)?
+
   /// Factory: construct a `PaneModel` with the terminal dependency
   /// the container owns. Kept as a method so future per-pane
   /// dependencies land in one place. The browser data store comes
