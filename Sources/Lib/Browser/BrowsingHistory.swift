@@ -19,14 +19,14 @@ public final class BrowsingHistoryListenerToken {
 /// per-URL aggregation lives in `AggregatedEntry`.
 ///
 /// Mutation observers can register via `addListener(_:)` so UI (the
-/// sidebar history list, future status indicators) refreshes when
+/// history page, future status indicators) refreshes when
 /// recordVisit / updateTitle / delete / deleteAll happens anywhere in
 /// the process without having to poll.
 @MainActor
 public final class BrowsingHistory {
   /// Process-wide singleton, shared by `PaneContainerViewController`
   /// and the Settings tab so a Reset from About reaches the same
-  /// SQLite handle the live sidebar reads. Tests still construct
+  /// SQLite handle the live history page reads. Tests still construct
   /// `inMemory: true` instances directly.
   public static let shared = BrowsingHistory()
 

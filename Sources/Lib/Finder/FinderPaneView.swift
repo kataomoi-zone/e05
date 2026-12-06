@@ -315,8 +315,8 @@ public final class FinderPaneView: NSView {
     // Re-enumerate the current directory whenever the global
     // hidden-files toggle flips so every open finder pane picks up
     // the new filter at once, matching Finder's application-wide
-    // behaviour. Matches the sidebar favicon observer pattern
-    // (`BookmarksSidebarView` et al.).
+    // behaviour. Matches the list views' favicon observer pattern
+    // (`BookmarksListView` et al.).
     settingsObserver = NotificationCenter.default.addObserver(
       forName: FinderSettings.didChangeNotification,
       object: nil,

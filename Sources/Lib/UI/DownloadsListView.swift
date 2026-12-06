@@ -1,12 +1,10 @@
 import AppKit
 
-/// Downloads list rendered inside the sidebar's `downloads` mode.
-/// Subscribes to the shared `DownloadsManager` so mutations (new
-/// transfers, pause / resume / cancel, removals from other entry
-/// points) reflect live without a manual reload.
+/// Downloads list on the `e05://downloads` page. Follows the shared
+/// `DownloadsManager` while on screen, so new transfers, pause /
+/// resume / cancel and removals show live without a manual reload.
 ///
-/// Mirrors `HistorySidebarView`'s compact 260pt-friendly layout with
-/// downloads-specific extensions:
+/// Rows as in `HistoryListView`, with downloads-specific extensions:
 /// - the status line carries percent + byte counts for in-flight rows
 /// - a 2pt accent-coloured overlay hugs the cell's bottom edge for
 ///   `.downloading` / `.paused` rows with known total bytes, giving a
@@ -28,7 +26,7 @@ import AppKit
 /// button immediately after it appeared — a flicker that's especially
 /// noticeable when aiming at the tiny 18×18 hit zone.
 @MainActor
-final class DownloadsSidebarView: NSView {
+final class DownloadsListView: NSView {
   /// Fired when cancel is requested on an in-flight download.
   var onCancel: ((Int64) -> Void)?
   /// Fired when pause is requested on an in-flight download.
@@ -43,7 +41,7 @@ final class DownloadsSidebarView: NSView {
   var onRemove: ((Int64) -> Void)?
   /// Fired when reveal is requested on a completed row.
   /// The payload is the destination file path; empty paths are
-  /// filtered by the sidebar controller before opening a pane.
+  /// filtered by the host before opening a pane.
   var onShowInFinder: ((String) -> Void)?
   /// Fired when Copy URL is requested on any row. The payload is
   /// the download's id; the parent view controller looks up the
@@ -53,10 +51,19 @@ final class DownloadsSidebarView: NSView {
   private let manager: DownloadsManager
   private var listenerToken: DownloadsListenerToken?
   private let scrollView = NSScrollView()
-  private let tableView = NSTableView()
+  private let tableView = FocusReportingTableView()
   private let emptyLabel = NSTextField(labelWithString: "No downloads")
   private var rows: [Download] = []
   nonisolated(unsafe) private var scrollObserver: NSObjectProtocol?
+
+  /// Fired when the list takes keyboard focus, a click on a row
+  /// included, so the host can focus the pane.
+  var onFocusChanged: (() -> Void)? {
+    get { tableView.onFocus }
+    set { tableView.onFocus = newValue }
+  }
+
+  var keyboardFocusTarget: NSView { tableView }
 
   init(manager: DownloadsManager) {
     self.manager = manager
@@ -64,21 +71,29 @@ final class DownloadsSidebarView: NSView {
     translatesAutoresizingMaskIntoConstraints = false
     wantsLayer = true
     setupLayout()
-    reload()
-    listenerToken = manager.addListener { [weak self] in self?.reload() }
   }
 
   @available(*, unavailable)
   required init?(coder _: NSCoder) { fatalError() }
 
+  /// Follows the manager only while in a window, as `HistoryListView`
+  /// does its store.
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window == nil {
+      if let token = listenerToken { manager.removeListener(token) }
+      listenerToken = nil
+    } else if listenerToken == nil {
+      reload()
+      listenerToken = manager.addListener { [weak self] in self?.reload() }
+    }
+  }
+
   deinit {
     // Block-based observers keep their closure retained inside
     // NotificationCenter until the token is passed to
     // `removeObserver`, so a `[weak self]` capture alone does not
-    // free the subscription. The `DownloadsManager` listener is
-    // left registered intentionally: the store is process-lifetime
-    // and the closure weak-captures self, so post-dealloc
-    // invocations are no-ops.
+    // free the subscription.
     if let token = scrollObserver {
       NotificationCenter.default.removeObserver(token)
     }
@@ -90,7 +105,7 @@ final class DownloadsSidebarView: NSView {
     tableView.addTableColumn(column)
     tableView.headerView = nil
     tableView.backgroundColor = .clear
-    tableView.rowHeight = DownloadsSidebarCellView.height
+    tableView.rowHeight = DownloadsListCellView.height
     tableView.intercellSpacing = NSSize(width: 0, height: 1)
     tableView.selectionHighlightStyle = .regular
     tableView.allowsMultipleSelection = false
@@ -105,7 +120,7 @@ final class DownloadsSidebarView: NSView {
     scrollView.translatesAutoresizingMaskIntoConstraints = false
     addSubview(scrollView)
 
-    // Mirrors the history / bookmarks sidebar lists: `.inVisibleRect`
+    // Mirrors the history list: `.inVisibleRect`
     // tracking doesn't deliver `mouseExited` under a stationary
     // cursor when a hovered row slides out from under it. Force-hide
     // every cell's trailing buttons whenever the clip view's bounds
@@ -170,7 +185,7 @@ final class DownloadsSidebarView: NSView {
       let cell =
         tableView.view(
           atColumn: 0, row: index, makeIfNecessary: false
-        ) as? DownloadsSidebarCellView
+        ) as? DownloadsListCellView
       cell?.configure(with: entry)
     }
   }
@@ -204,21 +219,21 @@ final class DownloadsSidebarView: NSView {
 
 // MARK: - NSTableViewDataSource
 
-extension DownloadsSidebarView: NSTableViewDataSource {
+extension DownloadsListView: NSTableViewDataSource {
   func numberOfRows(in _: NSTableView) -> Int { rows.count }
 }
 
 // MARK: - NSTableViewDelegate
 
-extension DownloadsSidebarView: NSTableViewDelegate {
+extension DownloadsListView: NSTableViewDelegate {
   func tableView(
     _ tv: NSTableView, viewFor _: NSTableColumn?, row: Int
   ) -> NSView? {
-    let identifier = NSUserInterfaceItemIdentifier("DownloadsSidebarCell")
+    let identifier = NSUserInterfaceItemIdentifier("DownloadsListCell")
     let cell =
       tv.makeView(withIdentifier: identifier, owner: self)
-      as? DownloadsSidebarCellView
-      ?? DownloadsSidebarCellView(identifier: identifier)
+      as? DownloadsListCellView
+      ?? DownloadsListCellView(identifier: identifier)
     cell.onCancel = { [weak self] id in self?.onCancel?(id) }
     cell.onPause = { [weak self] id in self?.onPause?(id) }
     cell.onResume = { [weak self] id in self?.onResume?(id) }
@@ -236,7 +251,7 @@ extension DownloadsSidebarView: NSTableViewDelegate {
 
 // MARK: - Cell view
 
-private final class DownloadsSidebarCellView: SidebarListCellView {
+private final class DownloadsListCellView: SidebarListCellView {
   static let height: CGFloat = 40
 
   private static let byteFormatter: ByteCountFormatter = {
@@ -337,9 +352,6 @@ private final class DownloadsSidebarCellView: SidebarListCellView {
       subtitleLabel.trailingAnchor.constraint(equalTo: titleLabel.trailingAnchor),
 
       actionsStack.centerYAnchor.constraint(equalTo: centerYAnchor),
-      // The list sits 4pt inside the sidebar; 6 more puts the circle's
-      // centre 19pt from its edge, level with the header's buttons and
-      // the worklane's.
       actionsStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
 
       progressOverlay.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
@@ -374,7 +386,7 @@ private final class DownloadsSidebarCellView: SidebarListCellView {
     currentDestination = entry.destination
     titleLabel.stringValue = entry.filename.isEmpty ? entry.url : entry.filename
     subtitleLabel.stringValue = Self.statusLine(for: entry)
-    // Tooltips surface full text when the compact 260pt sidebar
+    // Tooltips surface full text when the row
     // truncates either label. Title tooltip carries the source URL
     // as a secondary line so a hover reveals where the download
     // came from even if the filename alone isn't distinctive. When

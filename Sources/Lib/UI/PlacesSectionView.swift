@@ -1,16 +1,13 @@
 import AppKit
 
 /// Bottom navigation strip in the sidebar. Lays one icon-only button
-/// per `SidebarMode` (Tabs / Bookmarks / History / Downloads /
-/// Extensions) into a single equal-width row. Clicking a button
-/// invokes `onSelect`, which the sidebar view controller uses to
-/// swap the mode area's content. The Downloads button exposes a
-/// pill-shaped active-count badge overlaid on the icon's top-right
-/// corner; the badge is hidden when the count is zero.
+/// per `SidebarMode` (Tabs / Extensions) into a single equal-width
+/// row. Clicking a button invokes `onSelect`, which the sidebar view
+/// controller uses to swap the mode area's content.
 ///
 /// Labels live as `toolTip` and accessibility values rather than as
 /// inline text so the strip stays compact enough to free vertical
-/// space for the worklane and bookmarks/history lists above.
+/// space for the worklane and extensions list above.
 @MainActor
 final class PlacesSectionView: NSView {
   /// Fired when the user selects a mode by clicking its button.
@@ -97,11 +94,6 @@ final class PlacesSectionView: NSView {
     }
   }
 
-  /// Update the Downloads button badge. A count of zero hides the badge.
-  func setDownloadsBadge(count: Int) {
-    buttons[.downloads]?.setBadge(count: count)
-  }
-
   /// Move the indicator's frame to the currently selected button.
   /// `animated == false` snaps for layout-driven calls (initial
   /// layout, sidebar resize); `animated == true` runs a short tween
@@ -138,11 +130,9 @@ final class PlacesSectionView: NSView {
 }
 
 /// One clickable button in `PlacesSectionView`: an icon centered in
-/// a tappable square, optionally overlaid with a notification-style
-/// badge (used only by the Downloads button). The mode label is
-/// surfaced via `toolTip` and `accessibilityLabel` rather than as
-/// inline text so the strip can fit five modes inside the sidebar's
-/// 260pt width.
+/// a tappable square. The mode label is surfaced via `toolTip` and
+/// `accessibilityLabel` rather than as inline text to keep the strip
+/// compact.
 @MainActor
 private final class PlacesButton: NSView {
   /// Fixed strip height. Combined with `.fillEqually` distribution
@@ -154,7 +144,6 @@ private final class PlacesButton: NSView {
   var onClick: (() -> Void)?
 
   private let iconView = NSImageView()
-  private let badge = DownloadsBadgeView()
   private var trackingArea: NSTrackingArea?
   private var isHovered = false
   private var isSelected = false
@@ -205,21 +194,12 @@ private final class PlacesButton: NSView {
     iconView.contentTintColor = .secondaryLabelColor
     addSubview(iconView)
 
-    badge.translatesAutoresizingMaskIntoConstraints = false
-    badge.isHidden = true
-    addSubview(badge)
-
     NSLayoutConstraint.activate([
       heightAnchor.constraint(equalToConstant: Self.height),
       iconView.centerXAnchor.constraint(equalTo: centerXAnchor),
       iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
       iconView.widthAnchor.constraint(equalToConstant: 18),
       iconView.heightAnchor.constraint(equalToConstant: 18),
-      // Pin the badge to the icon's top-right corner with a small
-      // overlap so it reads as "attached" to the icon rather than
-      // floating in the gutter, matching macOS Mail's unread badge.
-      badge.centerXAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 2),
-      badge.centerYAnchor.constraint(equalTo: iconView.topAnchor, constant: 2),
     ])
   }
 
@@ -228,8 +208,8 @@ private final class PlacesButton: NSView {
     iconView.contentTintColor = selected ? .labelColor : .secondaryLabelColor
     // Surface the active state to VoiceOver. The default
     // `.button` role on a custom NSView doesn't infer selection,
-    // so without this users hear "Bookmarks button" for every
-    // entry instead of "Bookmarks button, selected".
+    // so without this users hear "Tabs button" for every
+    // entry instead of "Tabs button, selected".
     setAccessibilitySelected(selected)
     applyBackground()
   }
@@ -245,15 +225,6 @@ private final class PlacesButton: NSView {
     layer?.backgroundColor =
       showHover ? AppColors.hoverOverlay.cgColor(under: effectiveAppearance) : nil
     layer?.cornerRadius = showHover ? 6 : 0
-  }
-
-  func setBadge(count: Int) {
-    if count <= 0 {
-      badge.isHidden = true
-    } else {
-      badge.count = count
-      badge.isHidden = false
-    }
   }
 
   override func mouseDown(with _: NSEvent) {
@@ -287,51 +258,4 @@ private final class SelectionIndicator: NSView {
   required init?(coder _: NSCoder) { fatalError() }
 
   override func hitTest(_: NSPoint) -> NSView? { nil }
-}
-
-/// Mail.app-style pill badge showing a numeric count, sized to ride
-/// on top of the 18 × 18 mode icon without obscuring it. Height is
-/// fixed so the corner radius can form a perfect pill; width grows
-/// with the label (min-width equals height for single-digit counts).
-/// The accent fill stays opaque so the badge stays legible against
-/// either a sidebar gutter or the icon's own contentTintColor.
-@MainActor
-private final class DownloadsBadgeView: NSView {
-  static let height: CGFloat = 13
-
-  var count: Int = 0 {
-    didSet { label.stringValue = count > 99 ? "99+" : "\(count)" }
-  }
-
-  private let label = NSTextField(labelWithString: "0")
-
-  init() {
-    super.init(frame: .zero)
-    translatesAutoresizingMaskIntoConstraints = false
-    wantsLayer = true
-    layer?.backgroundColor = NSColor.systemBlue.cgColor(under: effectiveAppearance)
-    layer?.cornerRadius = Self.height / 2
-    setupLayout()
-  }
-
-  @available(*, unavailable)
-  required init?(coder _: NSCoder) { fatalError() }
-
-  private func setupLayout() {
-    label.translatesAutoresizingMaskIntoConstraints = false
-    // Monospaced digits keep the pill width stable as the count
-    // changes (1 → 10 → 99+) without snap-resizing on every tick.
-    label.font = .monospacedDigitSystemFont(ofSize: 9, weight: .semibold)
-    label.textColor = .labelColor
-    label.drawsBackground = false
-    label.alignment = .center
-    addSubview(label)
-    NSLayoutConstraint.activate([
-      heightAnchor.constraint(equalToConstant: Self.height),
-      widthAnchor.constraint(greaterThanOrEqualToConstant: Self.height),
-      label.centerYAnchor.constraint(equalTo: centerYAnchor),
-      label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
-      label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
-    ])
-  }
 }

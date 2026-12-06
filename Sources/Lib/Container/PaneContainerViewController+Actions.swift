@@ -750,20 +750,20 @@ extension PaneContainerViewController {
         title: "Open Bookmarks",
         keyEquivalent: "b",
         modifierMask: [.command, .option],
-        handler: { [weak self] in self?.sidebarVC?.openMode(.bookmarks) }
+        handler: { [weak self] in self?.openListPage(.bookmarks) }
       ),
       Action(
         id: "open_history",
         title: "Open History",
         keyEquivalent: "y",
-        handler: { [weak self] in self?.sidebarVC?.openMode(.history) }
+        handler: { [weak self] in self?.openListPage(.history) }
       ),
       Action(
         id: "open_downloads",
         title: "Open Downloads",
         keyEquivalent: "l",
         modifierMask: [.command, .option],
-        handler: { [weak self] in self?.sidebarVC?.openMode(.downloads) }
+        handler: { [weak self] in self?.openListPage(.downloads) }
       ),
       Action(
         id: "open_extensions",

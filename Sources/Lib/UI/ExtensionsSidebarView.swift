@@ -476,7 +476,7 @@ private final class ExtensionsSidebarCellView: SidebarListCellView {
   /// Fired when the user picks an item from the hover-revealed menu.
   /// The single callback (rather than per-action callbacks) lets the
   /// parent dispatch on the enum and keep all the orchestration in one
-  /// place — same idiom as `BookmarkRowAction` in `BookmarksSidebarView`.
+  /// place — same idiom as `BookmarkRowAction` in `BookmarksListView`.
   var onRowAction: ((URL, ExtensionRowAction) -> Void)?
 
   init(identifier: NSUserInterfaceItemIdentifier) {

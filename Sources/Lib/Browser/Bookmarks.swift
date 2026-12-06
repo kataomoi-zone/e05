@@ -29,14 +29,14 @@ public final class BookmarksListenerToken {
 /// names don't trip it.
 ///
 /// Mutation observers can register via `addListener(_:)` so UI (the
-/// sidebar bookmarks list, future status indicators) refreshes when
+/// bookmarks page, future status indicators) refreshes when
 /// add / remove / deleteAll happens anywhere in the process without
 /// having to poll.
 @MainActor
 public final class Bookmarks {
   /// Process-wide singleton. `PaneContainerViewController` and the
   /// Settings tab share this instance so a Reset from About is
-  /// observed by the live sidebar listeners without a relaunch. The
+  /// observed by the live list listeners without a relaunch. The
   /// init signature stays on the public surface so tests keep
   /// reaching for `inMemory: true` instances.
   public static let shared = Bookmarks()
@@ -49,7 +49,7 @@ public final class Bookmarks {
 
   /// Active `performBatch` nesting depth. Mutations inside a batch
   /// defer their listener fires until the outermost batch exits, so
-  /// a multi-row import doesn't repaint the sidebar once per row.
+  /// a multi-row import doesn't repaint the list once per row.
   private var batchDepth: Int = 0
   /// `true` when a mutation tried to fire listeners while inside a
   /// batch; the outermost `performBatch` drains it.
@@ -183,7 +183,7 @@ public final class Bookmarks {
   /// SQLite's auto-commit mode fsyncs after every statement, so a
   /// 5000-row import without the wrapper takes thousands of fsyncs;
   /// `BEGIN`/`COMMIT` reduces that to one. Listener coalescing keeps
-  /// the sidebar from reloading per row. Nested calls are flattened
+  /// the list from reloading per row. Nested calls are flattened
   /// onto the outermost batch.
   @discardableResult
   public func performBatch<T>(_ block: () -> T) -> T {
@@ -288,7 +288,7 @@ public final class Bookmarks {
   /// "append" semantics, or the existing sibling's `sortOrder + 1`
   /// for "insert after this row". Returns `false` when the move
   /// would create a cycle (`newParentId` is the row itself or one
-  /// of its descendants); the sidebar drag-drop checks for this in
+  /// of its descendants); the bookmarks list's drag-drop checks for this in
   /// the UI layer too, but the store-level guard keeps any other
   /// caller (palette action, future CLI op) from building a broken
   /// tree.
@@ -525,7 +525,7 @@ public final class Bookmarks {
   }
 
   /// Direct children of `parentId` (`nil` = top level) ordered by
-  /// `sort_order` ascending. Used by the sidebar's outline view to
+  /// `sort_order` ascending. Used by the bookmarks list's outline view to
   /// populate one node at a time without walking the whole tree.
   public func children(of parentId: Int64?) -> [Entry] {
     let predicate = parentId == nil ? "parent_id IS NULL" : "parent_id = ?"
@@ -539,7 +539,7 @@ public final class Bookmarks {
   /// Search bookmarks (not folders) by URL or title substring,
   /// case-insensitive. Folders are excluded so a global search bar
   /// surfaces destinations rather than containers; folder-by-name
-  /// search is a separate concern handled in the sidebar UI.
+  /// search is a separate concern handled in the list UI.
   public func search(query searchText: String, limit: Int = 50) -> [Entry] {
     let escaped =
       searchText

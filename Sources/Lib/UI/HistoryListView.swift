@@ -1,21 +1,17 @@
 import AppKit
 
-/// Browsing history list rendered inside the sidebar's `history` mode.
-/// Subscribes to the shared `BrowsingHistory` store so external
-/// mutations (new page visits from any browser pane, URL bar
-/// recordings, deletions triggered elsewhere) reflect live without a
-/// manual reload.
+/// Browsing history list on the `e05://history` page. Follows the
+/// shared `BrowsingHistory` store while on screen, so visits from any
+/// browser pane and deletions made elsewhere show without a manual
+/// reload.
 ///
-/// Mirrors `BookmarksSidebarView`'s compact 260pt-friendly layout:
-/// transparent background (Liquid Glass stays visible through the
-/// row), no header (the mode name is already in the places section),
-/// 40pt rows with title + "host · relative time", and a
-/// hover-revealed delete button. A flat list is intentional: future
-/// date-header grouping converges with bookmarks folder headers and
-/// is planned as a single later pass (see sidebar-design future
-/// requests), not as a history-only divergence now.
+/// 40pt rows with title + "host · relative time" and a hover-revealed
+/// action menu, on a transparent background the page paints behind.
+/// A flat list is intentional: date-header grouping converges with
+/// bookmarks folder headers and is planned as a single later pass, not
+/// as a history-only divergence now.
 @MainActor
-final class HistorySidebarView: NSView {
+final class HistoryListView: NSView {
   /// Fired on single click. UX policy: always open in a new browser
   /// column in the current workspace.
   var onOpen: ((String) -> Void)?
@@ -28,16 +24,25 @@ final class HistorySidebarView: NSView {
   private let history: BrowsingHistory
   private var listenerToken: BrowsingHistoryListenerToken?
   private let scrollView = NSScrollView()
-  private let tableView = NSTableView()
+  private let tableView = FocusReportingTableView()
   private let emptyLabel = NSTextField(labelWithString: "No history yet")
   private var rows: [BrowsingHistory.Entry] = []
   nonisolated(unsafe) private var scrollObserver: NSObjectProtocol?
   nonisolated(unsafe) private var faviconObserver: NSObjectProtocol?
 
-  /// Cap on rows loaded into the sidebar list. 500 entries is
-  /// comfortable for a flat scroll list; a planned search field
-  /// will handle deeper lookups.
+  /// Cap on rows loaded into the list. 500 entries is comfortable for
+  /// a flat scroll list; a planned search field will handle deeper
+  /// lookups.
   private static let rowLimit = 500
+
+  /// Fired when the list takes keyboard focus, a click on a row
+  /// included, so the host can focus the pane.
+  var onFocusChanged: (() -> Void)? {
+    get { tableView.onFocus }
+    set { tableView.onFocus = newValue }
+  }
+
+  var keyboardFocusTarget: NSView { tableView }
 
   init(history: BrowsingHistory) {
     self.history = history
@@ -45,8 +50,6 @@ final class HistorySidebarView: NSView {
     translatesAutoresizingMaskIntoConstraints = false
     wantsLayer = true
     setupLayout()
-    reload()
-    listenerToken = history.addListener { [weak self] in self?.reload() }
     // Re-render every cell when a favicon fetch settles so rows
     // showing the `globe` placeholder for the newly-cached host
     // upgrade in place. Row count is capped at `rowLimit` so a
@@ -63,14 +66,26 @@ final class HistorySidebarView: NSView {
   @available(*, unavailable)
   required init?(coder _: NSCoder) { fatalError() }
 
+  /// The store is followed only while the list is in a window: a page
+  /// comes and goes with its pane, and a listener left behind by each
+  /// one would pile up in the process-lifetime store. Coming back
+  /// reloads what changed while away.
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window == nil {
+      if let token = listenerToken { history.removeListener(token) }
+      listenerToken = nil
+    } else if listenerToken == nil {
+      reload()
+      listenerToken = history.addListener { [weak self] in self?.reload() }
+    }
+  }
+
   deinit {
     // Block-based observers keep their closure retained inside
     // NotificationCenter until the token is passed to
     // `removeObserver`, so a `[weak self]` capture alone does not
-    // free the subscription. The `BrowsingHistory` listener is left
-    // registered intentionally: the store is process-lifetime and
-    // the closure weak-captures self, so post-dealloc invocations
-    // are no-ops.
+    // free the subscription.
     if let token = scrollObserver {
       NotificationCenter.default.removeObserver(token)
     }
@@ -85,7 +100,7 @@ final class HistorySidebarView: NSView {
     tableView.addTableColumn(column)
     tableView.headerView = nil
     tableView.backgroundColor = .clear
-    tableView.rowHeight = HistorySidebarCellView.height
+    tableView.rowHeight = HistoryListCellView.height
     tableView.intercellSpacing = NSSize(width: 0, height: 1)
     tableView.selectionHighlightStyle = .regular
     tableView.allowsMultipleSelection = false
@@ -168,20 +183,20 @@ final class HistorySidebarView: NSView {
 
 // MARK: - NSTableViewDataSource
 
-extension HistorySidebarView: NSTableViewDataSource {
+extension HistoryListView: NSTableViewDataSource {
   func numberOfRows(in _: NSTableView) -> Int { rows.count }
 }
 
 // MARK: - NSTableViewDelegate
 
-extension HistorySidebarView: NSTableViewDelegate {
+extension HistoryListView: NSTableViewDelegate {
   func tableView(
     _ tableView: NSTableView, viewFor _: NSTableColumn?, row: Int
   ) -> NSView? {
-    let identifier = NSUserInterfaceItemIdentifier("HistorySidebarCell")
+    let identifier = NSUserInterfaceItemIdentifier("HistoryListCell")
     let cell =
       tableView.makeView(withIdentifier: identifier, owner: self)
-      as? HistorySidebarCellView ?? HistorySidebarCellView(identifier: identifier)
+      as? HistoryListCellView ?? HistoryListCellView(identifier: identifier)
     cell.configure(with: rows[row])
     cell.onRowAction = { [weak self] id, action in
       self?.handleRowAction(id: id, action: action)
@@ -196,7 +211,7 @@ extension HistorySidebarView: NSTableViewDelegate {
 
 // MARK: - Row action routing
 
-extension HistorySidebarView {
+extension HistoryListView {
   fileprivate func handleRowAction(id: Int64, action: HistoryRowAction) {
     guard let entry = rows.first(where: { $0.id == id }) else { return }
     switch action {
@@ -234,15 +249,14 @@ enum HistoryRowAction {
 /// Compact two-line cell: page title on top (label color) and
 /// "relative_time · host" on the bottom (secondary). Hovering
 /// reveals a trailing ellipsis (…) button that opens a small action
-/// menu (Copy URL / Delete). Transparent background so the Liquid
-/// Glass sidebar remains visible through the row.
-private final class HistorySidebarCellView: SidebarListCellView {
+/// menu (Copy URL / Delete). Transparent background so the page
+/// surface shows through the row.
+private final class HistoryListCellView: SidebarListCellView {
   static let height: CGFloat = 40
 
   /// Shared across all cells — `RelativeDateTimeFormatter` allocation
-  /// is expensive enough that `HistoryDataSource` already memoises
-  /// it; the sidebar follows suit so a fast scroll doesn't pay per
-  /// cell reuse.
+  /// is expensive enough to share, so a fast scroll doesn't pay
+  /// per cell reuse.
   private static let formatter: RelativeDateTimeFormatter = {
     let f = RelativeDateTimeFormatter()
     f.unitsStyle = .abbreviated
@@ -310,9 +324,6 @@ private final class HistorySidebarCellView: SidebarListCellView {
       subtitleLabel.trailingAnchor.constraint(equalTo: titleLabel.trailingAnchor),
 
       actionButton.centerYAnchor.constraint(equalTo: centerYAnchor),
-      // The list sits 4pt inside the sidebar; 6 more puts the circle's
-      // centre 19pt from its edge, level with the header's buttons and
-      // the worklane's.
       actionButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
     ])
   }
@@ -340,7 +351,7 @@ private final class HistorySidebarCellView: SidebarListCellView {
     // timestamp past the truncation boundary, hiding the "when"
     // signal users rely on when scanning history.
     subtitleLabel.stringValue = "\(Self.relativeDescription(for: entry.visitedAt)) · \(host)"
-    // Tooltips surface full text when the compact 260pt sidebar
+    // Tooltips surface full text when the row
     // truncates either label. Title tooltip carries the URL as a
     // secondary line so a hover answers "which page was this?"
     // even when the title alone isn't distinctive. When the entry

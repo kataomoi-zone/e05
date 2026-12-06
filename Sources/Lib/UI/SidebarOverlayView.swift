@@ -11,10 +11,9 @@ import AppKit
 /// an `NSGlassEffectContainerView` so AppKit merges them liquidly; the
 /// current single-glass layout doesn't benefit from one.
 ///
-/// The mode area hosts five visually exclusive views (`worklane`,
-/// `bookmarksView`, `historyView`, `downloadsView`, `extensionsView`) plus a
-/// `placeholder` fallback, all sharing the same rect. `applyMode`
-/// flips `isHidden` on exactly one.
+/// The mode area hosts two visually exclusive views (`worklane`,
+/// `extensionsView`) plus a `placeholder` fallback, all sharing the
+/// same rect. `applyMode` flips `isHidden` on exactly one.
 @MainActor
 final class SidebarOverlayView: NSView {
   let header = SidebarHeaderView()
@@ -34,28 +33,8 @@ final class SidebarOverlayView: NSView {
 
   private var hoverTrackingArea: NSTrackingArea?
 
-  /// Current bookmarks-mode view, installed by the view controller
-  /// once the container reference (which owns the `Bookmarks` store)
-  /// is available. Nil until then; `applyMode(.bookmarks)` tolerates
-  /// the absence by falling through to the placeholder.
-  private(set) var bookmarksView: NSView?
-
-  /// Current history-mode view, installed by the view controller
-  /// once the container reference (which owns the `BrowsingHistory`
-  /// store) is available. Nil until then; `applyMode(.history)`
-  /// tolerates the absence by falling through to the placeholder.
-  private(set) var historyView: NSView?
-
-  /// Current downloads-mode view, installed by the view controller
-  /// once the container reference (which owns the `DownloadsManager`)
-  /// is available. Nil until then; `applyMode(.downloads)` tolerates
-  /// the absence by falling through to the placeholder.
-  private(set) var downloadsView: NSView?
-
   /// Current extensions-mode view, installed by the view controller
-  /// once the container reference is set (the view subscribes to the
-  /// process-lifetime `ExtensionController` singleton, but the install
-  /// path mirrors the other modes for symmetry). Nil until then;
+  /// once the container reference is set. Nil until then;
   /// `applyMode(.extensions)` tolerates the absence by falling through
   /// to the placeholder.
   private(set) var extensionsView: NSView?
@@ -150,63 +129,9 @@ final class SidebarOverlayView: NSView {
     placeholder.isHidden = true
   }
 
-  /// Install the bookmarks-mode view into the shared mode area. Called
-  /// by the view controller after `container` is available (the view
-  /// needs the `Bookmarks` store from the container to subscribe for
-  /// mutations). Starts hidden; `applyMode(.bookmarks)` toggles it.
-  func setBookmarksView(_ view: NSView) {
-    bookmarksView?.removeFromSuperview()
-    bookmarksView = view
-    view.translatesAutoresizingMaskIntoConstraints = false
-    view.isHidden = true
-    content.addSubview(view)
-    NSLayoutConstraint.activate([
-      view.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 8),
-      view.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 4),
-      view.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -4),
-      view.bottomAnchor.constraint(equalTo: places.topAnchor, constant: -8),
-    ])
-  }
-
-  /// Install the history-mode view into the shared mode area. Mirrors
-  /// `setBookmarksView`: same rect, same hidden-by-default state; the
-  /// view controller flips visibility on mode change.
-  func setHistoryView(_ view: NSView) {
-    historyView?.removeFromSuperview()
-    historyView = view
-    view.translatesAutoresizingMaskIntoConstraints = false
-    view.isHidden = true
-    content.addSubview(view)
-    NSLayoutConstraint.activate([
-      view.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 8),
-      view.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 4),
-      view.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -4),
-      view.bottomAnchor.constraint(equalTo: places.topAnchor, constant: -8),
-    ])
-  }
-
-  /// Install the downloads-mode view into the shared mode area.
-  /// Mirrors `setBookmarksView` / `setHistoryView`: same rect, same
-  /// hidden-by-default state; the view controller flips visibility on
-  /// mode change.
-  func setDownloadsView(_ view: NSView) {
-    downloadsView?.removeFromSuperview()
-    downloadsView = view
-    view.translatesAutoresizingMaskIntoConstraints = false
-    view.isHidden = true
-    content.addSubview(view)
-    NSLayoutConstraint.activate([
-      view.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 8),
-      view.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 4),
-      view.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -4),
-      view.bottomAnchor.constraint(equalTo: places.topAnchor, constant: -8),
-    ])
-  }
-
   /// Install the extensions-mode view into the shared mode area.
-  /// Mirrors the other `set…View` installers — same rect, same
-  /// hidden-by-default state; the view controller flips visibility on
-  /// mode change.
+  /// Same rect as the worklane, hidden by default; the view
+  /// controller flips visibility on mode change.
   func setExtensionsView(_ view: NSView) {
     extensionsView?.removeFromSuperview()
     extensionsView = view

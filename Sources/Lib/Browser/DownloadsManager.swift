@@ -78,7 +78,7 @@ public final class DownloadsListenerToken {
 
 /// Coordinates active `WKDownload` sessions with the persistent
 /// `DownloadsStore`. Fires registered listeners after every mutation so
-/// observers (downloads pane, sidebar badge, future status bar) can
+/// observers (the downloads page, a future status bar) can
 /// refresh without polling. Listeners are multiplexed via
 /// `addListener`/`removeListener` — there is no single-slot property.
 @MainActor
@@ -147,8 +147,8 @@ public final class DownloadsManager: NSObject, WKDownloadDelegate {
     return WKWebView(frame: .zero, configuration: config)
   }()
 
-  /// Register a mutation observer. Listeners re-read via `all()` or
-  /// `activeCount`. Returns a token; pass it to `removeListener(_:)`
+  /// Register a mutation observer. Listeners re-read via `all()`.
+  /// Returns a token; pass it to `removeListener(_:)`
   /// to unregister. Listeners are invoked synchronously on the main
   /// actor right after each mutation.
   @discardableResult
@@ -176,7 +176,7 @@ public final class DownloadsManager: NSObject, WKDownloadDelegate {
   /// Rate-limit progress-driven listener fan-out to ~10Hz.
   /// `fractionCompleted` KVO fires per byte-chunk, so a fast download —
   /// or several at once — would otherwise flood the main actor with
-  /// fan-outs that each reload the downloads sidebar. The entry model
+  /// fan-outs that each reload the downloads page. The entry model
   /// is updated immediately by the caller; only this UI fan-out is
   /// coalesced. Completion and failure fire `fireListeners()` directly,
   /// so the terminal state is never delayed by the throttle.
@@ -277,14 +277,6 @@ public final class DownloadsManager: NSObject, WKDownloadDelegate {
 
   /// Snapshot of the current download list, ordered newest first.
   public func all() -> [Download] { downloads }
-
-  /// Count of downloads currently in-flight or paused. Iterates `downloads`
-  /// without allocating an intermediate array (unlike `all().filter { ... }.count`,
-  /// which materializes a temporary Array). O(n) in download count; called
-  /// on demand by observers like the sidebar badge.
-  public var activeCount: Int {
-    downloads.lazy.filter { $0.state == .downloading || $0.state == .paused }.count
-  }
 
   // MARK: - Intake
 
@@ -397,7 +389,7 @@ public final class DownloadsManager: NSObject, WKDownloadDelegate {
       destinationURL = Self.destinationURL(for: sanitized)
     }
     // Surface the final on-disk name so what the user sees in the
-    // downloads sidebar matches the file it reveals.
+    // downloads page matches the file it reveals.
     let filename = destinationURL.lastPathComponent
     entry.filename = filename
     entry.destination = destinationURL.path
@@ -701,7 +693,7 @@ public final class DownloadsManager: NSObject, WKDownloadDelegate {
 
   /// Wipe the entire downloads list (SQLite rows + in-memory entries
   /// + KVO observations + resume sidecars + WKDownload references) and
-  /// fan out to listeners so the sidebar empties without a relaunch.
+  /// fan out to listeners so the downloads page empties without a relaunch.
   /// Active transfers are cancelled before the row vanishes so KVO
   /// callbacks don't fire against a freed entry.
   public func clearAll() {

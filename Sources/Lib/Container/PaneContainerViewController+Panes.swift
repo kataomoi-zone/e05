@@ -780,6 +780,10 @@ extension PaneContainerViewController {
       }
       pane.urlBar.setNavigationEnabled(back: false, forward: false)
       pane.urlBar.setReloadEnabled(false)
+    } else if let lv = pane.listView {
+      wireListPage(lv, of: pane)
+      pane.urlBar.setNavigationEnabled(back: false, forward: false)
+      pane.urlBar.setReloadEnabled(false)
     } else {
       // Terminal/other panes: navigation buttons always disabled
       pane.urlBar.setNavigationEnabled(back: false, forward: false)

@@ -108,9 +108,9 @@ extension PaneContainerViewController {
         return liveIds.contains(id) ? id : nil
       })
     vc.seedCollapsed(seeded)
-    // `attachContainer()` wires the DownloadsManager listener for
-    // the places-section badge. Called after `sidebarVC` is set so
-    // the sidebar reads through the same weak back-reference as
+    // `attachContainer()` installs the extensions list and the
+    // favicon observer. Called after `sidebarVC` is set so the
+    // sidebar reads through the same weak back-reference as
     // subsequent reloads.
     sidebarVC.attachContainer()
     sidebarVC.reloadWorklane()

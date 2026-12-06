@@ -57,11 +57,10 @@ struct PaneModelTests {
 
   @Test("unknown e05 addresses fall back to a blank browser pane")
   func unknownFallsBackToBlankBrowser() {
-    // Retired addresses previously carried dedicated panes but now
-    // resolve to `.unknown`. Session restore must keep working with
-    // old entries still in `session.json`, so the init path lands
-    // them on a blank browser instead of trapping.
-    let retired = ["e05://history", "e05://bookmarks", "e05://downloads"]
+    // Session restore must keep working with entries no pane answers
+    // to still in `session.json`, so the init path lands them on a
+    // blank browser instead of trapping.
+    let retired = ["e05://nowhere", "e05://list"]
     for urlString in retired {
       guard let address = PaneAddress(urlString) else {
         Issue.record("Failed to build PaneAddress from \(urlString)")

@@ -126,16 +126,15 @@ struct PaneAddressTests {
     #expect(browser.requiresContentSwitch(to: finder))
   }
 
-  @Test("retired special-pane hosts resolve to unknown kind")
-  func retiredSpecialPanesAreUnknown() {
-    // The history / bookmarks / downloads hosts used to have their
-    // own kinds, but those panes were folded into the sidebar. Any
-    // URL still pointing at them (old session entries, hand-typed
-    // input) parses but resolves to `.unknown` so it falls through
-    // to the blank-browser fallback rather than a missing case.
-    #expect(PaneAddress("e05://history")?.kind == .unknown)
-    #expect(PaneAddress("e05://bookmarks")?.kind == .unknown)
-    #expect(PaneAddress("e05://downloads")?.kind == .unknown)
+  @Test("the list pages' hosts resolve to their page", arguments: PaneAddress.ListPage.allCases)
+  func listPageKind(page: PaneAddress.ListPage) {
+    #expect(PaneAddress("e05://\(page.rawValue)")?.kind == .list(page))
+    #expect(PaneAddress.list(page).kind == .list(page))
+  }
+
+  @Test("an e05 host no pane answers to resolves to unknown kind")
+  func unknownHost() {
+    #expect(PaneAddress("e05://nowhere")?.kind == .unknown)
   }
 
   @Test("https URL resolves to browser kind")
@@ -299,14 +298,13 @@ struct PaneAddressTests {
   @Test("asDirectNavigation accepts e05 internal scheme, keeping unknown hosts navigable")
   func directNavE05() {
     #expect(PaneAddress.asDirectNavigation("e05://terminal")?.kind == .terminal)
-    // Unknown e05 hosts — retired special panes, typos, or future
+    // Unknown e05 hosts — typos, or future
     // additions — stay navigable so the URL bar offers a direct-open
     // row. `PaneModel.init(.unknown)` handles the display by falling
     // back to a blank browser, mirroring how mainstream browsers
     // respond to typed-but-unreachable URLs.
-    #expect(PaneAddress.asDirectNavigation("e05://history")?.kind == .unknown)
-    #expect(PaneAddress.asDirectNavigation("e05://bookmarks")?.kind == .unknown)
-    #expect(PaneAddress.asDirectNavigation("e05://downloads")?.kind == .unknown)
+    #expect(PaneAddress.asDirectNavigation("e05://nowhere")?.kind == .unknown)
+    #expect(PaneAddress.asDirectNavigation("e05://history")?.kind == .list(.history))
   }
 
   @Test("asDirectNavigation accepts about scheme")

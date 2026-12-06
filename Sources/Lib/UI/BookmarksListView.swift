@@ -22,19 +22,17 @@ final class BookmarkNode: NSObject {
   override var hash: Int { Int(id) }
 }
 
-/// Bookmarks tree rendered inside the sidebar's `bookmarks` mode.
-/// Subscribes to the shared `Bookmarks` store so external mutations
-/// (URL bar Cmd+D, command palette Toggle Bookmark, folder ops on
-/// this view) reflect live without a manual reload.
+/// Bookmarks tree on the `e05://bookmarks` page. Follows the shared
+/// `Bookmarks` store while on screen, so URL bar Cmd+D, command
+/// palette Toggle Bookmark and folder ops on this view show live
+/// without a manual reload.
 ///
-/// Sized for the 260pt sidebar: transparent background (Liquid Glass
-/// stays visible), no header (the mode name is already in the places
-/// section), compact bookmark rows (40pt) and folder rows (28pt),
-/// hover-revealed per-row action menu.
+/// Transparent background the page paints behind, bookmark rows
+/// (40pt) and folder rows (28pt), and a right-click action menu.
 @MainActor
-final class BookmarksSidebarView: NSView {
+final class BookmarksListView: NSView {
   /// Pasteboard type carried while dragging a bookmark row inside
-  /// the sidebar. Scoped to this app so a stray drag from another
+  /// the list. Scoped to this app so a stray drag from another
   /// `.string`-emitting source doesn't trip the validate path; the
   /// payload is the row's id as a decimal `String`.
   fileprivate static let dragPasteboardType = NSPasteboard.PasteboardType(
@@ -52,8 +50,17 @@ final class BookmarksSidebarView: NSView {
   private let bookmarks: Bookmarks
   private var listenerToken: BookmarksListenerToken?
   private let scrollView = NSScrollView()
-  private let outlineView = NSOutlineView()
+  private let outlineView = FocusReportingOutlineView()
   private let emptyLabel = NSTextField(labelWithString: "No bookmarks yet")
+
+  /// Fired when the list takes keyboard focus, a click on a row
+  /// included, so the host can focus the pane.
+  var onFocusChanged: (() -> Void)? {
+    get { outlineView.onFocus }
+    set { outlineView.onFocus = newValue }
+  }
+
+  var keyboardFocusTarget: NSView { outlineView }
 
   /// Item objects keyed by id so reloads can reuse the instances that
   /// the outline view already knows about. Without reuse, the
@@ -73,8 +80,6 @@ final class BookmarksSidebarView: NSView {
     translatesAutoresizingMaskIntoConstraints = false
     wantsLayer = true
     setupLayout()
-    reload()
-    listenerToken = bookmarks.addListener { [weak self] in self?.reload() }
     // Re-render every cell when a favicon fetch settles so rows
     // showing the `globe` placeholder for the newly-cached host
     // upgrade in place. A single reloadData is cheap — the row
@@ -92,14 +97,24 @@ final class BookmarksSidebarView: NSView {
   @available(*, unavailable)
   required init?(coder _: NSCoder) { fatalError() }
 
+  /// Follows the store only while in a window, as `HistoryListView`
+  /// does.
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window == nil {
+      if let token = listenerToken { bookmarks.removeListener(token) }
+      listenerToken = nil
+    } else if listenerToken == nil {
+      reload()
+      listenerToken = bookmarks.addListener { [weak self] in self?.reload() }
+    }
+  }
+
   deinit {
     // Block-based observers keep their closure retained inside
     // NotificationCenter until the token is passed to
     // `removeObserver`, so a `[weak self]` capture alone does not
-    // free the subscription. The `Bookmarks` listener is left
-    // registered intentionally: the store is process-lifetime and
-    // the closure weak-captures self, so post-dealloc invocations
-    // are no-ops.
+    // free the subscription.
     if let token = faviconObserver {
       NotificationCenter.default.removeObserver(token)
     }
@@ -124,7 +139,7 @@ final class BookmarksSidebarView: NSView {
     outlineView.dataSource = self
     outlineView.delegate = self
     outlineView.registerForDraggedTypes([Self.dragPasteboardType])
-    // Only internal moves: the sidebar doesn't synthesise URLs for
+    // Only internal moves: the list doesn't synthesise URLs for
     // external apps yet, and forbidding the cross-app vector makes
     // the source check in `acceptDrop` redundant rather than load-
     // bearing.
@@ -280,7 +295,7 @@ final class BookmarksSidebarView: NSView {
 
 // MARK: - NSOutlineViewDataSource
 
-extension BookmarksSidebarView: NSOutlineViewDataSource {
+extension BookmarksListView: NSOutlineViewDataSource {
   func outlineView(_: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
     children(of: item).count
   }
@@ -431,25 +446,25 @@ extension BookmarksSidebarView: NSOutlineViewDataSource {
 
 // MARK: - NSOutlineViewDelegate
 
-extension BookmarksSidebarView: NSOutlineViewDelegate {
+extension BookmarksListView: NSOutlineViewDelegate {
   func outlineView(
     _ outlineView: NSOutlineView, viewFor _: NSTableColumn?, item: Any
   ) -> NSView? {
     guard let node = item as? BookmarkNode else { return nil }
     if node.entry.isFolder {
-      let id = NSUserInterfaceItemIdentifier("BookmarksSidebarFolderCell")
+      let id = NSUserInterfaceItemIdentifier("BookmarksListFolderCell")
       let cell =
         outlineView.makeView(withIdentifier: id, owner: self)
-        as? BookmarksSidebarFolderCellView
-        ?? BookmarksSidebarFolderCellView(identifier: id)
+        as? BookmarksListFolderCellView
+        ?? BookmarksListFolderCellView(identifier: id)
       cell.configure(with: node.entry)
       return cell
     }
-    let id = NSUserInterfaceItemIdentifier("BookmarksSidebarCell")
+    let id = NSUserInterfaceItemIdentifier("BookmarksListCell")
     let cell =
       outlineView.makeView(withIdentifier: id, owner: self)
-      as? BookmarksSidebarBookmarkCellView
-      ?? BookmarksSidebarBookmarkCellView(identifier: id)
+      as? BookmarksListBookmarkCellView
+      ?? BookmarksListBookmarkCellView(identifier: id)
     cell.configure(with: node.entry)
     return cell
   }
@@ -459,16 +474,16 @@ extension BookmarksSidebarView: NSOutlineViewDelegate {
   }
 
   func outlineView(_: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
-    guard let node = item as? BookmarkNode else { return BookmarksSidebarBookmarkCellView.height }
+    guard let node = item as? BookmarkNode else { return BookmarksListBookmarkCellView.height }
     return node.entry.isFolder
-      ? BookmarksSidebarFolderCellView.height
-      : BookmarksSidebarBookmarkCellView.height
+      ? BookmarksListFolderCellView.height
+      : BookmarksListBookmarkCellView.height
   }
 }
 
 // MARK: - Context menu
 
-extension BookmarksSidebarView: NSMenuDelegate {
+extension BookmarksListView: NSMenuDelegate {
   func menuNeedsUpdate(_ menu: NSMenu) {
     // `clickedRow` reflects the row under the cursor at right-click
     // time; reading it inside the action closures (which fire after
@@ -579,7 +594,7 @@ extension BookmarksSidebarView: NSMenuDelegate {
 
 // MARK: - Sheet presenters
 
-extension BookmarksSidebarView {
+extension BookmarksListView {
 
   private func presentRenameFolderSheet(for entry: Bookmarks.Entry) {
     guard let window else { return }
@@ -850,9 +865,8 @@ extension BookmarksSidebarView {
 
 /// Compact two-line cell for a leaf bookmark: title on top (label
 /// color) and host on the bottom (secondary). Transparent
-/// background so the Liquid Glass sidebar remains visible through
-/// the row. Per-row actions live on the parent view's context menu.
-private final class BookmarksSidebarBookmarkCellView: SidebarListCellView {
+/// background so the page surface shows through the row. Per-row actions live on the parent view's context menu.
+private final class BookmarksListBookmarkCellView: SidebarListCellView {
   static let height: CGFloat = 40
   static let iconSize: CGFloat = 16
 
@@ -922,8 +936,8 @@ private final class BookmarksSidebarBookmarkCellView: SidebarListCellView {
     } else {
       iconView.image = NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
     }
-    // Tooltips surface the full text when the compact 260pt sidebar
-    // width truncates either label.
+    // Tooltips surface the full text when the row truncates
+    // either label.
     titleLabel.toolTip =
       entry.title.isEmpty
       ? nil
@@ -938,7 +952,7 @@ private final class BookmarksSidebarBookmarkCellView: SidebarListCellView {
 /// outline view draws its own disclosure triangle on the leading
 /// edge, and per-folder actions live on the parent view's context
 /// menu.
-private final class BookmarksSidebarFolderCellView: SidebarListCellView {
+private final class BookmarksListFolderCellView: SidebarListCellView {
   static let height: CGFloat = 28
   static let iconSize: CGFloat = 14
 

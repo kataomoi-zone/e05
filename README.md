@@ -16,7 +16,7 @@ Alpha. macOS 26+ only.
 - Three pane kinds: terminal (libghostty), browser (WKWebView), and finder (native file browser at `e05://finder`).
 - Horizontally-tiled columns with intra-column vertical splits, slide animations on insert / reorder / close.
 - Multiple workspaces inside one window, plus ephemeral "private" workspaces with a non-persistent data store.
-- Sidebar with five modes — Tabs (workspace + pane tree), Bookmarks, History, Downloads, Extensions — hover-peek and pin.
+- Sidebar with Tabs (workspace + pane tree) and Extensions, hover-peek and pin; History, Bookmarks and Downloads are pages of their own (`e05://history`, `e05://bookmarks`, `e05://downloads`), opened as a column or focused where already open.
 - Per-tab WKWebExtensions: install from the Chrome Web Store, or load an unpacked extension folder or ZIP archive. Firefox `.xpi` and Safari `.appex` bundles are not supported.
 - Built-in adblocker (declarative + procedural cosmetic + scriptlet injection runtime) with a catalog of filter lists — EasyList, EasyPrivacy, uBlock Origin, AdGuard regional lists, and more — fetched and cached at runtime, with a default-on subset plus optional and custom sources.
 - Memory saver: idle browser panes auto-suspend after a configurable idle timeout (60 minutes by default) and on system memory pressure, restoring each pane's full back/forward history and scroll position on relaunch via the WKWebView interaction state.
@@ -86,8 +86,8 @@ The bindings below are the **defaults** — remap, clear, or reset any of them i
 | Finder pane | `⌘⌫` | Move selection to Trash |
 | | `⌘⇧ .` | Toggle hidden files |
 | | (right-click) | Open, Open With, Get Info, Rename, Compress, Duplicate, Make Alias, Quick Look, Copy, Copy as Pathname, Paste, Share, Show in Finder, New Folder with Selection |
-| Sidebar | `⌘⌥ T` / `B` / `L` / `E` | Open Tabs / Bookmarks / Downloads / Extensions |
-| | `⌘ Y` | Open History |
+| Pages | `⌘ Y` / `⌘⌥ B` / `⌘⌥ L` | Open History / Bookmarks / Downloads, or focus the one already open |
+| Sidebar | `⌘⌥ T` / `E` | Open Tabs / Extensions |
 | UI | `⌘⇧ P` | Command palette |
 | | `⌘ B` | Toggle sidebar pin |
 | | `⌘ ,` | Settings |

@@ -16,6 +16,9 @@ public enum PaneContent {
   case finder(FinderPaneView)
   /// Native start page (`e05://start`) shown for a new pane.
   case start(StartPaneView)
+  /// Native list page for one of the browser's stores
+  /// (`e05://history`, `e05://bookmarks`, `e05://downloads`).
+  case list(ListPaneView)
 }
 
 /// Optional construction inputs for ``PaneModel``. Grouped into a
@@ -202,6 +205,7 @@ public final class PaneModel {
     case .browser(let bv): return bv
     case .finder(let fv): return fv
     case .start(let sv): return sv
+    case .list(let lv): return lv
     }
   }
 
@@ -235,6 +239,12 @@ public final class PaneModel {
     return nil
   }
 
+  /// Convenience: returns ListPaneView if this is a list page.
+  public var listView: ListPaneView? {
+    if case .list(let lv) = content { return lv }
+    return nil
+  }
+
   /// The pane's find-in-page driver. All three content kinds
   /// conform to `FindHelper`, so the shared find-bar controller
   /// treats them uniformly instead of branching on content. Browser
@@ -246,8 +256,8 @@ public final class PaneModel {
     case .browser(let v): return v
     case .terminal(let v): return v
     case .finder(let v): return v
-    // The start page has no find-in-page surface.
-    case .start: return nil
+    // The start page and the list pages have no find-in-page surface.
+    case .start, .list: return nil
     }
   }
 
@@ -263,6 +273,7 @@ public final class PaneModel {
     case .browser(let bv): return bv.firstResponderTarget
     case .finder(let fv): return fv.keyboardFocusTarget
     case .start(let sv): return sv
+    case .list(let lv): return lv.keyboardFocusTarget
     }
   }
 
@@ -275,9 +286,9 @@ public final class PaneModel {
   ///
   /// `ghosttyApp` is optional so browser-only callers and tests can
   /// omit it; the terminal branch asserts it when needed. Unknown
-  /// kinds (e.g. a session entry pointing at a retired
-  /// `e05://history` URL) fall back to a blank browser so old
-  /// sessions still load without crashing.
+  /// kinds (e.g. a session entry pointing at a retired `e05://` host)
+  /// fall back to a blank browser so old sessions still load without
+  /// crashing.
   ///
   /// Optional inputs live on ``PaneDependencies`` (private-workspace
   /// data store, suspend-on-construct flag, and initial title). All
@@ -347,6 +358,10 @@ public final class PaneModel {
       let sv = StartPaneView()
       sv.translatesAutoresizingMaskIntoConstraints = false
       self.content = .start(sv)
+    case .list(let page):
+      let lv = ListPaneView(page: page)
+      lv.translatesAutoresizingMaskIntoConstraints = false
+      self.content = .list(lv)
     case .settings:
       // Settings is intentionally a window (open_settings / ⌘,), never
       // a pane. This branch is permanent: it keeps a typed
@@ -358,7 +373,7 @@ public final class PaneModel {
       let bv = Self.makeBrowserView(dataStore: dataStore)
       self.content = .browser(bv)
     case .unknown:
-      // Retired special-pane addresses (legacy `e05://history` etc.)
+      // Retired special-pane addresses
       // and anything else that doesn't map to a known kind land here.
       // Surface via the logger so stale session entries are visible
       // during development, and fall back to a blank browser so the

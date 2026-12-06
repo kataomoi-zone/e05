@@ -68,7 +68,7 @@ public final class PaneURLBar: NSView, NSTextFieldDelegate, NSMenuDelegate {
   /// strict concurrency. `NSObjectProtocol` does not conform to
   /// Sendable, but the value is only mutated on MainActor and only
   /// read by the deinit handoff to NotificationCenter — the same
-  /// pattern as `BookmarksSidebarView.scrollObserver`.
+  /// pattern as `HistoryListView.scrollObserver`.
   nonisolated(unsafe) private var scrollObserver: NSObjectProtocol?
   /// Domain objects backing the current dropdown. `SuggestionListView`
   /// only knows about cell models (index-addressable), so we retain the

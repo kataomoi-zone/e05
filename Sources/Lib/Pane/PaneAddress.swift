@@ -18,10 +18,8 @@ import UniformTypeIdentifiers
 ///   not by the scheme alone: directories become finder panes and
 ///   files WebKit can't display go to the system-default app.
 ///
-/// The former `e05://history`, `e05://bookmarks`, and `e05://downloads`
-/// addresses have been retired in favour of the sidebar's dedicated
-/// modes. Such URLs now resolve to `.unknown` and restoring an old
-/// session entry pointing at them lands on a blank browser pane.
+/// - `e05://history`, `e05://bookmarks`, `e05://downloads` — native list
+///   pages (see ``ListPage``)
 public struct PaneAddress: Equatable, Sendable, CustomStringConvertible {
   public let url: URL
 
@@ -37,7 +35,7 @@ public struct PaneAddress: Equatable, Sendable, CustomStringConvertible {
       case "finder": return .finder
       case "settings": return .settings
       case "start": return .start
-      default: return .unknown
+      default: return ListPage(rawValue: host).map(Kind.list) ?? .unknown
       }
     case "https", "http", "about", Self.fileScheme, Self.extensionScheme:
       return .browser
@@ -57,7 +55,32 @@ public struct PaneAddress: Equatable, Sendable, CustomStringConvertible {
     /// quick actions for terminal / finder; typing a URL switches it
     /// to a browser.
     case start
+    case list(ListPage)
     case unknown
+  }
+
+  /// A native page listing one of the browser's stores. Its open action
+  /// focuses a page already open rather than adding another.
+  public enum ListPage: String, CaseIterable, Sendable {
+    case history
+    case bookmarks
+    case downloads
+
+    public var title: String {
+      switch self {
+      case .history: "History"
+      case .bookmarks: "Bookmarks"
+      case .downloads: "Downloads"
+      }
+    }
+
+    public var symbolName: String {
+      switch self {
+      case .history: "clock"
+      case .bookmarks: "bookmark"
+      case .downloads: "arrow.down.circle"
+      }
+    }
   }
 
   // MARK: - Init
@@ -97,6 +120,10 @@ public struct PaneAddress: Equatable, Sendable, CustomStringConvertible {
   public static let settings = PaneAddress(URL(string: "\(internalScheme)://settings")!)
   /// Native start page shown for a new pane in place of `about:blank`.
   public static let start = PaneAddress(URL(string: "\(internalScheme)://start")!)
+
+  public static func list(_ page: ListPage) -> PaneAddress {
+    PaneAddress(URL(string: "\(internalScheme)://\(page.rawValue)")!)
+  }
   /// Blank browser address (no page loaded). Kept as a sentinel so
   /// `PaneModel.isBlank` comparisons stay stable independent of the
   /// user's home URL preference; new-pane creation sites should

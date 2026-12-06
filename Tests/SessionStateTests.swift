@@ -334,13 +334,13 @@ struct SessionStateTests {
     try body(dir)
   }
 
-  @Test("retired special-pane addresses round-trip intact for later fallback")
-  func retiredAddressesRoundTrip() throws {
-    // Old session files may still reference addresses whose panes
-    // were retired in favour of the sidebar. The JSON layer must
+  @Test("unknown special-pane addresses round-trip intact for later fallback")
+  func unknownAddressesRoundTrip() throws {
+    // Old session files may still reference addresses no pane answers
+    // to any more. The JSON layer must
     // carry them through unchanged so `PaneModel.init(.unknown)`
     // can apply the blank-browser fallback at load time.
-    let addresses = ["e05://history", "e05://bookmarks", "e05://downloads"]
+    let addresses = ["e05://nowhere", "e05://list"]
     let session = SessionState(
       workspaces: [
         SessionState.WorkspaceState(

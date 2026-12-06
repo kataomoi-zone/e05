@@ -1311,7 +1311,7 @@ extension WorklaneSectionView: NSOutlineViewDataSource {
     // hand us the retargeted index here — but the docs only promise
     // that for "subsequent calls to validateDrop", leaving accept a
     // grey area; matching the resolver in both paths is the same
-    // pattern the bookmarks sidebar uses.
+    // pattern the bookmarks list uses.
     let retarget = retargetToRootGap(item: item, childIndex: childIndex)
     guard retarget.index != NSOutlineViewDropOnItemIndex else { return false }
 
@@ -2025,10 +2025,11 @@ extension WorklaneSectionView: NSMenuDelegate {
       buildTerminalPaneMenu(menu, paneNode: paneNode, input: input)
     case .finder:
       buildFinderPaneMenu(menu, paneNode: paneNode, input: input)
-    case .start:
-      // The start page has no pane-specific actions, but still needs the
-      // common footer (Split / Move to Workspace / Close Pane / …) so it
-      // can be managed from the worklane like any other pane.
+    case .start, .list:
+      // The start page and the list pages have no pane-specific
+      // actions, but still need the common footer (Split / Move to
+      // Workspace / Close Pane / …) so they can be managed from the
+      // worklane like any other pane.
       appendCommonPaneFooter(menu, paneNode: paneNode, input: input)
     }
   }

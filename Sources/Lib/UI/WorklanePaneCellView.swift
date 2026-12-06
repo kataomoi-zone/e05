@@ -484,7 +484,7 @@ final class WorklanePaneCellView: NSTableCellView, NSViewToolTipOwner, WorklaneH
       location = url.isFileURL ? url.path(percentEncoded: false) : url.absoluteString
     case .finder:
       location = address.currentPath
-    case .terminal, .settings, .start:
+    case .terminal, .settings, .start, .list:
       return title
     }
     // Empty for a bare finder address and for a path that does not

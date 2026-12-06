@@ -45,7 +45,7 @@ struct WorklanePaneToolTipTests {
 
   @Test("an address of no known kind shows as it is")
   func unknownKind() {
-    let address = PaneAddress(URL(string: "e05://history")!)
-    #expect(tip("(unknown)", address) == "(unknown)\ne05://history")
+    let address = PaneAddress(URL(string: "e05://nowhere")!)
+    #expect(tip("(unknown)", address) == "(unknown)\ne05://nowhere")
   }
 }
