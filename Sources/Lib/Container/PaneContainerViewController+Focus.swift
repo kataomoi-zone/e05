@@ -4,16 +4,13 @@ import os.log
 
 private let logger = Logger(subsystem: LogSubsystem.app, category: "Focus")
 
-/// What a layout menu item applies, and from which column. The column is
-/// held weakly: it may close while the menu is up.
+/// What a layout menu item does when chosen.
 @MainActor
-private final class ColumnLayoutMenuTarget {
-  let layout: ColumnLayout
-  weak var start: ColumnModel?
+private final class LayoutMenuAction {
+  let run: () -> Void
 
-  init(layout: ColumnLayout, start: ColumnModel) {
-    self.layout = layout
-    self.start = start
+  init(_ run: @escaping () -> Void) {
+    self.run = run
   }
 }
 
@@ -564,47 +561,50 @@ extension PaneContainerViewController {
     showToast("Layout \(layout.rawValue)")
   }
 
-  /// The divider's menu of layouts, each started from `start`. A layout
-  /// the workspace cannot take there is shown disabled rather than left
-  /// out, so the menu reads the same on every divider.
-  func columnLayoutMenu(from start: ColumnModel) -> NSMenu {
+  /// A divider's menu of layouts. A layout the divider cannot take is
+  /// shown disabled rather than left out, so the menu reads the same on
+  /// every divider. `stacked` draws the pictures as rows, for a divider
+  /// between panes.
+  func layoutMenu(
+    stacked: Bool, isAvailable: (ColumnLayout) -> Bool,
+    apply: @escaping @MainActor (ColumnLayout) -> Void
+  ) -> NSMenu {
     let menu = NSMenu()
     menu.autoenablesItems = false
     for layout in ColumnLayout.allCases {
       let item = NSMenuItem(
-        title: layout.rawValue, action: #selector(columnLayoutMenuItemSelected(_:)),
+        title: layout.rawValue, action: #selector(layoutMenuItemSelected(_:)),
         keyEquivalent: "")
       item.target = self
-      item.representedObject = ColumnLayoutMenuTarget(layout: layout, start: start)
-      item.image = Self.columnLayoutImage(layout)
-      item.isEnabled = layoutRun(layout, from: start) != nil
+      item.representedObject = LayoutMenuAction { apply(layout) }
+      item.image = Self.layoutImage(layout, stacked: stacked)
+      item.isEnabled = isAvailable(layout)
       menu.addItem(item)
     }
     return menu
   }
 
-  @objc private func columnLayoutMenuItemSelected(_ sender: NSMenuItem) {
-    guard let target = sender.representedObject as? ColumnLayoutMenuTarget,
-      let start = target.start
-    else { return }
-    applyColumnLayout(target.layout, from: start)
+  @objc private func layoutMenuItemSelected(_ sender: NSMenuItem) {
+    (sender.representedObject as? LayoutMenuAction)?.run()
   }
 
-  /// A small picture of the layout: one rounded block per column, as wide
-  /// as its share.
-  private static func columnLayoutImage(_ layout: ColumnLayout) -> NSImage {
-    let size = NSSize(width: 30, height: 14)
+  /// A small picture of the layout: one rounded block per share, as long
+  /// as its share, side by side or `stacked` top to bottom.
+  private static func layoutImage(_ layout: ColumnLayout, stacked: Bool) -> NSImage {
+    let size = stacked ? NSSize(width: 16, height: 18) : NSSize(width: 30, height: 14)
     let gap: CGFloat = 2
-    let image = NSImage(size: size, flipped: false) { rect in
-      let usable = rect.width - gap * CGFloat(layout.fractions.count - 1)
-      var x: CGFloat = 0
+    let image = NSImage(size: size, flipped: true) { rect in
+      let length = stacked ? rect.height : rect.width
+      let usable = length - gap * CGFloat(layout.fractions.count - 1)
+      var offset: CGFloat = 0
       for fraction in layout.fractions {
-        let width = usable * fraction.value
-        NSBezierPath(
-          roundedRect: NSRect(x: x, y: 0, width: width, height: rect.height),
-          xRadius: 2, yRadius: 2
-        ).fill()
-        x += width + gap
+        let share = usable * fraction.value
+        let block =
+          stacked
+          ? NSRect(x: 0, y: offset, width: rect.width, height: share)
+          : NSRect(x: offset, y: 0, width: share, height: rect.height)
+        NSBezierPath(roundedRect: block, xRadius: 2, yRadius: 2).fill()
+        offset += share + gap
       }
       return true
     }
@@ -834,7 +834,14 @@ extension PaneContainerViewController {
     }
     handle.onMenu = { [weak self, weak gripColumn] in
       guard let self, let gripColumn else { return nil }
-      return self.columnLayoutMenu(from: gripColumn)
+      return self.layoutMenu(
+        stacked: false,
+        isAvailable: { self.layoutRun($0, from: gripColumn) != nil },
+        // The column may close while the menu is up.
+        apply: { [weak self, weak gripColumn] layout in
+          guard let self, let gripColumn else { return }
+          self.applyColumnLayout(layout, from: gripColumn)
+        })
     }
   }
 
@@ -1158,6 +1165,44 @@ extension PaneContainerViewController {
     }
   }
 
+  /// The heights `layout` gives the panes at `run` (consecutive indices
+  /// into `heights`): their combined height shared out in the layout's
+  /// proportions, every other pane left as it is. Nil when a pane in the
+  /// run would come out shorter than `minimum`.
+  nonisolated static func paneLayoutHeights(
+    _ heights: [CGFloat], run: [Int], fractions: [CGFloat], minimum: CGFloat
+  ) -> [CGFloat]? {
+    let total = run.reduce(0) { $0 + heights[$1] }
+    var result = heights
+    for (index, fraction) in zip(run, fractions) {
+      result[index] = total * fraction
+    }
+    return run.allSatisfy({ result[$0] >= minimum }) ? result : nil
+  }
+
+  /// The heights `layout` gives `column` when started from `start`, the
+  /// pane above the divider. The run of panes is picked as
+  /// ``layoutRun(count:from:in:isFolded:)`` picks columns, pulled back
+  /// near the bottom.
+  func paneLayoutHeights(
+    _ layout: ColumnLayout, from start: PaneModel, in column: ColumnModel
+  ) -> [CGFloat]? {
+    guard
+      let run = Self.layoutRun(
+        count: layout.fractions.count, from: start, in: column.panes, isFolded: { _ in false })
+    else { return nil }
+    let indices = run.compactMap { pane in column.panes.firstIndex { $0 === pane } }
+    return Self.paneLayoutHeights(
+      column.panes.map(\.containerView.frame.height), run: indices,
+      fractions: layout.fractions.map(\.value), minimum: minPaneHeight)
+  }
+
+  func applyPaneLayout(_ layout: ColumnLayout, from start: PaneModel, in column: ColumnModel) {
+    guard let heights = paneLayoutHeights(layout, from: start, in: column) else { return }
+    animatePaneLayoutChange { self.setPaneHeights(heights, in: column) }
+    showToast("Layout \(layout.rawValue)")
+  }
+
   private func makeVerticalResizeHandle(column: ColumnModel, topIndex: Int, bottomIndex: Int)
     -> PaneResizeHandle
   {
@@ -1173,7 +1218,8 @@ extension PaneContainerViewController {
       guard let self, let column else { return }
       self.animatePaneLayoutChange { self.equalizePaneHeights(in: column) }
     }
-    let topPaneId = column.panes[topIndex].id
+    let topPane = column.panes[topIndex]
+    let topPaneId = topPane.id
     let bottomPaneId = column.panes[bottomIndex].id
     handle.onDrag = { [weak self, weak column] deltaY in
       guard let self, let column, column.panes.count > 1,
@@ -1187,6 +1233,18 @@ extension PaneContainerViewController {
       guard heights[topIdx] >= self.minPaneHeight, heights[bottomIdx] >= self.minPaneHeight
       else { return }
       self.setPaneHeights(heights, in: column)
+    }
+    // The pane above the divider starts the run, as the column on a
+    // column divider's left does.
+    handle.onMenu = { [weak self, weak column, weak topPane] in
+      guard let self, let column, let topPane else { return nil }
+      return self.layoutMenu(
+        stacked: true,
+        isAvailable: { self.paneLayoutHeights($0, from: topPane, in: column) != nil },
+        apply: { [weak self, weak column, weak topPane] layout in
+          guard let self, let column, let topPane else { return }
+          self.applyPaneLayout(layout, from: topPane, in: column)
+        })
     }
     return handle
   }

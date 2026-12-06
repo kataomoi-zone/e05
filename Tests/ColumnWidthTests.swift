@@ -222,3 +222,30 @@ struct LayoutRunTests {
     #expect(run(2, from: 0) == ["a", "b"])
   }
 }
+
+@Suite("PaneContainerViewController.paneLayoutHeights")
+struct PaneLayoutHeightsTests {
+  private func heights(
+    _ current: [CGFloat], run: [Int], _ fractions: [CGFloat], minimum: CGFloat = 50
+  ) -> [CGFloat]? {
+    PaneContainerViewController.paneLayoutHeights(
+      current, run: run, fractions: fractions, minimum: minimum)
+  }
+
+  @Test("the run's combined height is shared out in the layout's proportions")
+  func sharesRun() {
+    #expect(heights([200, 400], run: [0, 1], [1.0 / 2, 1.0 / 2]) == [300, 300])
+    #expect(heights([300, 300], run: [0, 1], [2.0 / 3, 1.0 / 3]) == [400, 200])
+  }
+
+  @Test("panes outside the run keep their heights")
+  func leavesOthers() {
+    #expect(
+      heights([100, 200, 400, 300], run: [1, 2], [1.0 / 2, 1.0 / 2]) == [100, 300, 300, 300])
+  }
+
+  @Test("a pane pushed below the minimum blocks the layout")
+  func minimumBlocks() {
+    #expect(heights([60, 60], run: [0, 1], [2.0 / 3, 1.0 / 3]) == nil)
+  }
+}
