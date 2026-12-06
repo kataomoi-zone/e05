@@ -47,6 +47,10 @@ public final class PaneResizeHandle: NSView {
   /// the button comes up would undo what the double click just did.
   public var onDoubleClick: (() -> Void)?
 
+  /// The context menu for a right click, built when it is asked for so it
+  /// reflects the layout at that moment.
+  public var onMenu: (() -> NSMenu?)?
+
   /// Only active handles show the resize cursor and respond to drag. What
   /// makes a handle active is the owner's call — see
   /// `PaneContainerViewController.updateHandleActiveStates`.
@@ -113,6 +117,10 @@ public final class PaneResizeHandle: NSView {
     if isActive {
       addCursorRect(bounds, cursor: resizeCursor)
     }
+  }
+
+  public override func menu(for _: NSEvent) -> NSMenu? {
+    onMenu?()
   }
 
   // MARK: - Drag

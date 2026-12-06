@@ -166,3 +166,59 @@ struct DraggedWidthTests {
     #expect(drag(315, squeezed)?.preset == .half)
   }
 }
+
+@Suite("ColumnLayout")
+struct ColumnLayoutTests {
+  @Test("every layout adds up to the whole window")
+  func fillsWindow() {
+    for layout in ColumnLayout.allCases {
+      let sum = layout.fractions.reduce(0) { $0 + $1.value }
+      #expect(abs(sum - 1) < 1e-9, "\(layout.rawValue)")
+    }
+  }
+}
+
+@Suite("PaneContainerViewController.layoutRun")
+struct LayoutRunTests {
+  final class Column {
+    let name: String
+    var isFolded = false
+    init(_ name: String) { self.name = name }
+  }
+
+  private let order = ["a", "b", "c", "d"].map(Column.init)
+
+  private func run(_ count: Int, from start: Int) -> [String]? {
+    PaneContainerViewController.layoutRun(
+      count: count, from: order[start], in: order, isFolded: \.isFolded
+    )?.map(\.name)
+  }
+
+  @Test("the run starts at the given column")
+  func startsAtColumn() {
+    #expect(run(2, from: 1) == ["b", "c"])
+    #expect(run(3, from: 0) == ["a", "b", "c"])
+  }
+
+  @Test("near the trailing end the run is pulled back to keep its count")
+  func pulledBack() {
+    #expect(run(2, from: 3) == ["c", "d"])
+    #expect(run(3, from: 2) == ["b", "c", "d"])
+  }
+
+  @Test("too few columns: no run")
+  func tooFew() {
+    let two = Array(order.prefix(2))
+    #expect(
+      PaneContainerViewController.layoutRun(
+        count: 3, from: two[0], in: two, isFolded: \.isFolded) == nil)
+  }
+
+  @Test("a folded column in the run blocks it")
+  func foldedBlocks() {
+    order[2].isFolded = true
+    defer { order[2].isFolded = false }
+    #expect(run(2, from: 1) == nil)
+    #expect(run(2, from: 0) == ["a", "b"])
+  }
+}

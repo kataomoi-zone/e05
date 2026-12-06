@@ -61,6 +61,25 @@ extension ColumnWidthFraction: Codable {
   }
 }
 
+/// Shares for a run of neighbouring columns, left to right. Each adds up
+/// to the whole window, so the run fills the screen when it starts at the
+/// leading edge.
+public enum ColumnLayout: String, CaseIterable, Sendable {
+  case halves = "1:1"
+  case thirds = "1:1:1"
+  case thirdThenTwoThirds = "1:2"
+  case twoThirdsThenThird = "2:1"
+
+  public var fractions: [ColumnWidthFraction] {
+    switch self {
+    case .halves: [.half, .half]
+    case .thirds: [.third, .third, .third]
+    case .thirdThenTwoThirds: [.third, .twoThirds]
+    case .twoThirdsThenThird: [.twoThirds, .third]
+    }
+  }
+}
+
 /// A column in the horizontal scroll container, holding one or more vertically-stacked panes.
 @MainActor
 public final class ColumnModel {

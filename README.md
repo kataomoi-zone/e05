@@ -66,6 +66,7 @@ The bindings below are the **defaults** — remap, clear, or reset any of them i
 | Close / restore | `⌘ W` | Close pane (with confirmation for live terminals) |
 | | `⌘⇧ T` | Reopen last closed pane (within 10s) |
 | Layout | `⌥⌃ /` | Cycle the focused column through 1 → 2/3 → 1/2 → 1/3 of the window (also `set_width_1` / `set_width_2_3` / `set_width_1_2` / `set_width_1_3`) |
+| | (divider) | Right-click a column divider for the 1:1 / 1:1:1 / 1:2 / 2:1 layouts, sized from the column on its left; double-click for 1:1 (also `column_layout_1_1` / `column_layout_1_1_1` / `column_layout_1_2` / `column_layout_2_1`, from the focused column) |
 | | `⌥⌃ F` | Toggle column fold |
 | | `⌥⌃ M` | Pane map — every workspace zoomed out at once (see below) |
 | Browser | `⌘ L` / `⌘⇧ L` | Focus URL bar / toggle URL bar visibility |

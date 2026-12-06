@@ -196,6 +196,11 @@ extension PaneContainerViewController {
       setWidthAction("set_width_2_3", .twoThirds, title: "Two-Thirds Width"),
       setWidthAction("set_width_1_2", .half, title: "Half Width"),
       setWidthAction("set_width_1_3", .third, title: "One-Third Width"),
+      // A divider's layout menu, started from the focused column.
+      layoutAction("column_layout_1_1", .halves),
+      layoutAction("column_layout_1_1_1", .thirds),
+      layoutAction("column_layout_1_2", .thirdThenTwoThirds),
+      layoutAction("column_layout_2_1", .twoThirdsThenThird),
       // The double-click gesture on a divider between panes, for when there
       // is no divider under the pointer to double-click: it takes the
       // focused column.
@@ -907,5 +912,14 @@ extension PaneContainerViewController {
     Action(
       id: id, title: title,
       handler: { [weak self] in self?.setFocusedColumnWidth(fraction) })
+  }
+
+  private func layoutAction(_ id: String, _ layout: ColumnLayout) -> Action {
+    Action(
+      id: id, title: "Layout \(layout.rawValue)",
+      handler: { [weak self] in
+        guard let self, let column = self.columns[safe: self.focusedColumnIndex] else { return }
+        self.applyColumnLayout(layout, from: column)
+      })
   }
 }

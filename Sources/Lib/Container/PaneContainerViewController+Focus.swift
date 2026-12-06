@@ -4,6 +4,19 @@ import os.log
 
 private let logger = Logger(subsystem: LogSubsystem.app, category: "Focus")
 
+/// What a layout menu item applies, and from which column. The column is
+/// held weakly: it may close while the menu is up.
+@MainActor
+private final class ColumnLayoutMenuTarget {
+  let layout: ColumnLayout
+  weak var start: ColumnModel?
+
+  init(layout: ColumnLayout, start: ColumnModel) {
+    self.layout = layout
+    self.start = start
+  }
+}
+
 extension PaneContainerViewController {
   // MARK: - Focus
 
@@ -441,6 +454,106 @@ extension PaneContainerViewController {
     showToast("\(toast) (\(kept.label))")
   }
 
+  /// The columns `layout` sizes when started from `start`: as many as it
+  /// has shares, in screen order (a pinned column first, then the strip).
+  /// Near the trailing end the run is pulled back so it still has its
+  /// count, which keeps every divider useful, the last one included.
+  ///
+  /// Nil when the workspace has too few columns, or when a folded column
+  /// falls in the run — fold owns that column's width.
+  nonisolated static func layoutRun<Column: AnyObject>(
+    count: Int, from start: Column, in order: [Column], isFolded: (Column) -> Bool
+  ) -> [Column]? {
+    guard order.count >= count, let index = order.firstIndex(where: { $0 === start })
+    else { return nil }
+    let first = min(index, order.count - count)
+    let run = Array(order[first..<first + count])
+    return run.contains(where: isFolded) ? nil : run
+  }
+
+  func layoutRun(_ layout: ColumnLayout, from start: ColumnModel) -> [ColumnModel]? {
+    Self.layoutRun(
+      count: layout.fractions.count, from: start,
+      in: columns.filter(\.isPinned) + columns.filter { !$0.isPinned },
+      isFolded: \.isFolded)
+  }
+
+  /// Size the run of columns from `start` to `layout`'s shares and bring
+  /// it to the leading edge, where its shares fill the window. A run
+  /// beside a pinned column it leaves out shares what the pinned column
+  /// leaves of the window instead.
+  func applyColumnLayout(_ layout: ColumnLayout, from start: ColumnModel) {
+    guard let run = layoutRun(layout, from: start) else { return }
+    let pinnedOutside = columns.first { pinned in
+      pinned.isPinned && !pinned.isFolded && !run.contains { $0 === pinned }
+    }
+    let room = 1 - (pinnedOutside?.widthFraction.value ?? 0)
+    let fractions = layout.fractions.map {
+      room == 1 ? $0 : ColumnWidthFraction($0.value * room)
+    }
+    for (column, fraction) in zip(run, fractions) {
+      setWidthFraction(fraction, of: column)
+    }
+    if run.contains(where: \.isPinned) { applyLeadingInset(in: currentWorkspaceVC) }
+    view.layoutSubtreeIfNeeded()
+    // A pinned column is already at the leading edge; the strip's part of
+    // the run follows it there.
+    if let lead = run.first(where: { !$0.isPinned }),
+      let index = columns.firstIndex(where: { $0 === lead })
+    {
+      scrollToColumn(at: index, mode: .alignLeft)
+    }
+    showToast("Layout \(layout.rawValue)")
+  }
+
+  /// The divider's menu of layouts, each started from `start`. A layout
+  /// the workspace cannot take there is shown disabled rather than left
+  /// out, so the menu reads the same on every divider.
+  func columnLayoutMenu(from start: ColumnModel) -> NSMenu {
+    let menu = NSMenu()
+    menu.autoenablesItems = false
+    for layout in ColumnLayout.allCases {
+      let item = NSMenuItem(
+        title: layout.rawValue, action: #selector(columnLayoutMenuItemSelected(_:)),
+        keyEquivalent: "")
+      item.target = self
+      item.representedObject = ColumnLayoutMenuTarget(layout: layout, start: start)
+      item.image = Self.columnLayoutImage(layout)
+      item.isEnabled = layoutRun(layout, from: start) != nil
+      menu.addItem(item)
+    }
+    return menu
+  }
+
+  @objc private func columnLayoutMenuItemSelected(_ sender: NSMenuItem) {
+    guard let target = sender.representedObject as? ColumnLayoutMenuTarget,
+      let start = target.start
+    else { return }
+    applyColumnLayout(target.layout, from: start)
+  }
+
+  /// A small picture of the layout: one rounded block per column, as wide
+  /// as its share.
+  private static func columnLayoutImage(_ layout: ColumnLayout) -> NSImage {
+    let size = NSSize(width: 30, height: 14)
+    let gap: CGFloat = 2
+    let image = NSImage(size: size, flipped: false) { rect in
+      let usable = rect.width - gap * CGFloat(layout.fractions.count - 1)
+      var x: CGFloat = 0
+      for fraction in layout.fractions {
+        let width = usable * fraction.value
+        NSBezierPath(
+          roundedRect: NSRect(x: x, y: 0, width: width, height: rect.height),
+          xRadius: 2, yRadius: 2
+        ).fill()
+        x += width + gap
+      }
+      return true
+    }
+    image.isTemplate = true
+    return image
+  }
+
   /// The width a column at `fraction` of `baseWidth` asks for.
   ///
   /// The strip is the leading perimeter, then each column followed by its
@@ -649,7 +762,22 @@ extension PaneContainerViewController {
       guard let self, let column = target, let drag else { return }
       self.resizeColumn(column, following: drag)
     }
+    installColumnLayoutGestures(on: handle, from: gripColumn)
     return handle
+  }
+
+  /// The divider's layout gestures, started from the column on its left:
+  /// a double click splits the pair in half, and the context menu offers
+  /// every layout.
+  func installColumnLayoutGestures(on handle: PaneResizeHandle, from gripColumn: ColumnModel) {
+    handle.onDoubleClick = { [weak self, weak gripColumn] in
+      guard let self, let gripColumn else { return }
+      self.applyColumnLayout(.halves, from: gripColumn)
+    }
+    handle.onMenu = { [weak self, weak gripColumn] in
+      guard let self, let gripColumn else { return nil }
+      return self.columnLayoutMenu(from: gripColumn)
+    }
   }
 
   /// One drag of a column's edge, from the press: the width it started at,

@@ -217,6 +217,7 @@ extension PaneContainerViewController {
       self.resizeColumn(column, following: drag)
       self.applyLeadingInset(in: vc)
     }
+    installColumnLayoutGestures(on: handle, from: column)
     column.pinResizeHandle = handle
   }
 
