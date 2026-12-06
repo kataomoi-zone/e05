@@ -1000,16 +1000,18 @@ extension PaneContainerViewController {
   }
 
   /// Rebuild the containerView of a column from its panes array.
-  /// Inserts vertical resize handles between panes and sets equal height constraints.
+  /// Inserts vertical resize handles between panes and ties the panes'
+  /// heights together again.
   func rebuildColumnView(column: ColumnModel) {
     let sv = column.containerView
 
-    // Drop previous equal-height constraints before the loops below detach
+    // Drop previous height constraints before the loops below detach
     // and reorder the pane views they refer to, so Auto Layout never sees a
     // live constraint against a view on its way out of the stack.
-    // `equalizePaneHeights` reinstalls them at the end and clears the array
-    // again on its way in — it has to stand on its own for the
-    // double-click caller, and repeating an empty reset costs nothing.
+    // The heights are tied again at the end, from ``ColumnModel/paneHeights``
+    // rather than these constraints, and that clears the array again on its
+    // way in — it has to stand on its own for its other callers, and
+    // repeating an empty reset costs nothing.
     NSLayoutConstraint.deactivate(column.equalHeightConstraints)
     column.equalHeightConstraints.removeAll()
 
@@ -1072,7 +1074,16 @@ extension PaneContainerViewController {
       }
     }
 
-    equalizePaneHeights(in: column)
+    // Heights set unevenly stay so for the panes still here: a pane that
+    // left gives its height to the rest in proportion, and one that moved
+    // within the column takes its height along. A pane new to the column
+    // has no height of its own yet, so the column evens out.
+    let kept = column.panes.compactMap { column.paneHeights[$0.id] }
+    if kept.count == column.panes.count {
+      setPaneHeights(kept, in: column)
+    } else {
+      equalizePaneHeights(in: column)
+    }
 
     // `insertArrangedSubview` appends into `subviews` near the
     // end, which would sink the folded-label overlay behind the
@@ -1112,16 +1123,36 @@ extension PaneContainerViewController {
   }
 
   /// Give every pane in the column the same height, which is the state a
-  /// fresh column is built in: each pane's height is tied to the first
-  /// pane's, so the stack divides its height evenly and follows the window.
-  /// A drag-resize replaces these with ratio constraints, and this puts the
-  /// column back.
+  /// fresh column is built in, and the one this puts it back to from
+  /// uneven heights.
   func equalizePaneHeights(in column: ColumnModel) {
+    tiePaneHeights(Array(repeating: 1, count: column.panes.count), in: column)
+    column.paneHeights = [:]
+  }
+
+  /// Divide the column's height among its panes in the proportions of
+  /// `heights`, one per pane. A height that is not there to divide (a pane
+  /// saved before it was ever laid out) evens the column out instead.
+  func setPaneHeights(_ heights: [CGFloat], in column: ColumnModel) {
+    guard heights.count == column.panes.count, heights.allSatisfy({ $0 > 0 }) else {
+      equalizePaneHeights(in: column)
+      return
+    }
+    tiePaneHeights(heights, in: column)
+    column.paneHeights = Dictionary(
+      zip(column.panes.map(\.id), heights), uniquingKeysWith: { first, _ in first })
+  }
+
+  /// Each pane's height is tied to the first pane's rather than set in
+  /// points, so the column follows the window.
+  private func tiePaneHeights(_ heights: [CGFloat], in column: ColumnModel) {
     NSLayoutConstraint.deactivate(column.equalHeightConstraints)
     column.equalHeightConstraints.removeAll()
-    guard let first = column.panes.first?.containerView else { return }
-    for pane in column.panes.dropFirst() {
-      let c = pane.containerView.heightAnchor.constraint(equalTo: first.heightAnchor)
+    guard let first = column.panes.first?.containerView, let firstHeight = heights.first
+    else { return }
+    for (pane, height) in zip(column.panes, heights).dropFirst() {
+      let c = pane.containerView.heightAnchor.constraint(
+        equalTo: first.heightAnchor, multiplier: height / firstHeight)
       c.isActive = true
       column.equalHeightConstraints.append(c)
     }
@@ -1149,44 +1180,13 @@ extension PaneContainerViewController {
         let topIdx = column.panes.firstIndex(where: { $0.id == topPaneId }),
         let bottomIdx = column.panes.firstIndex(where: { $0.id == bottomPaneId })
       else { return }
-      let topPane = column.panes[topIdx]
-      let bottomPane = column.panes[bottomIdx]
-
+      var heights = column.panes.map(\.containerView.frame.height)
       // AppKit Y is up, so dragging down (negative deltaY) should grow the top pane
-      let newTopHeight = topPane.containerView.frame.height - deltaY
-      let newBottomHeight = bottomPane.containerView.frame.height + deltaY
-      guard newTopHeight >= self.minPaneHeight, newBottomHeight >= self.minPaneHeight else {
-        return
-      }
-
-      // Replace all height constraints with ratio constraints relative to first pane.
-      // Ratio constraints fill the container naturally — no absolute heights needed.
-      NSLayoutConstraint.deactivate(column.equalHeightConstraints)
-      column.equalHeightConstraints.removeAll()
-
-      let firstCV = column.panes[0].containerView
-      // Use current frame heights (with the drag delta applied to the two panes)
-      for (i, pane) in column.panes.enumerated() where i > 0 {
-        let currentHeight: CGFloat
-        if pane.id == topPane.id {
-          currentHeight = newTopHeight
-        } else if pane.id == bottomPane.id {
-          currentHeight = newBottomHeight
-        } else {
-          currentHeight = pane.containerView.frame.height
-        }
-        let firstHeight =
-          (column.panes[0].id == topPane.id)
-          ? newTopHeight
-          : (column.panes[0].id == bottomPane.id) ? newBottomHeight : firstCV.frame.height
-        guard firstHeight > 0 else { continue }
-        let ratio = currentHeight / firstHeight
-        let c = pane.containerView.heightAnchor.constraint(
-          equalTo: firstCV.heightAnchor, multiplier: ratio
-        )
-        c.isActive = true
-        column.equalHeightConstraints.append(c)
-      }
+      heights[topIdx] -= deltaY
+      heights[bottomIdx] += deltaY
+      guard heights[topIdx] >= self.minPaneHeight, heights[bottomIdx] >= self.minPaneHeight
+      else { return }
+      self.setPaneHeights(heights, in: column)
     }
     return handle
   }

@@ -177,8 +177,14 @@ public final class ColumnModel {
     return stack
   }()
 
-  /// Equal height constraints between panes. Deactivated when user drags to resize.
+  /// Height constraints tying each pane after the first to the first:
+  /// equal, or in the proportions of ``paneHeights``.
   var equalHeightConstraints: [NSLayoutConstraint] = []
+  /// Each pane's height in proportion to the others, by pane id, once the
+  /// heights have been set unevenly; empty while the column divides
+  /// evenly. Kept apart from the constraints so the proportions outlive a
+  /// rebuild of the column, which a pane leaving or moving causes.
+  var paneHeights: [ULID: CGFloat] = [:]
 
   /// Vertical-text label shown when the column is folded.
   public let foldedLabelView: FoldedLabelView = {

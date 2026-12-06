@@ -138,15 +138,13 @@ extension PaneContainerViewController {
       // Height ratios are computed against the first surviving pane
       // after the prune, not the original first pane, so the ratio
       // chain stays consistent with the column being restored.
+      // Read from the column's proportions, not the frames, which a folded
+      // column has hidden. An evenly divided column saves none.
       var heightRatios: [Double] = []
       let survivors = keptPaneOriginalIndexes.map { column.panes[$0] }
-      if survivors.count > 1,
-        let firstHeight = survivors.first?.containerView.frame.height,
-        firstHeight > 0
-      {
-        heightRatios = survivors.dropFirst().map { pane in
-          pane.containerView.frame.height / firstHeight
-        }
+      let heights = survivors.compactMap { column.paneHeights[$0.id] }
+      if survivors.count > 1, heights.count == survivors.count, let firstHeight = heights.first {
+        heightRatios = heights.dropFirst().map { Double($0 / firstHeight) }
       }
 
       // Clamp focusedPaneIndex onto the survivor array. If the
@@ -451,16 +449,7 @@ extension PaneContainerViewController {
 
         let expectedRatios = column.panes.count - 1
         if colState.heightRatios.count == expectedRatios {
-          NSLayoutConstraint.deactivate(column.equalHeightConstraints)
-          column.equalHeightConstraints.removeAll()
-          let firstCV = column.panes[0].containerView
-          for (i, ratio) in colState.heightRatios.enumerated() {
-            let c = column.panes[i + 1].containerView.heightAnchor.constraint(
-              equalTo: firstCV.heightAnchor, multiplier: ratio
-            )
-            c.isActive = true
-            column.equalHeightConstraints.append(c)
-          }
+          setPaneHeights([1] + colState.heightRatios.map { CGFloat($0) }, in: column)
         }
       }
 
