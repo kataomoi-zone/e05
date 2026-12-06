@@ -344,8 +344,23 @@ extension PaneContainerViewController {
       baseWidth: columnBaseWidth,
       perimeter: WorkspaceViewController.outerMargin,
       handle: PaneResizeHandle.handleSize,
-      scale: view.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+      scale: backingScale
     ).map { max($0, Self.minPaneWidth) }
+  }
+
+  /// The share a column `width` points wide takes.
+  func fraction(forWidth width: CGFloat) -> ColumnWidthFraction? {
+    Self.columnFraction(
+      width: width,
+      baseWidth: columnBaseWidth,
+      perimeter: WorkspaceViewController.outerMargin,
+      handle: PaneResizeHandle.handleSize,
+      scale: backingScale
+    ).map(ColumnWidthFraction.init)
+  }
+
+  private var backingScale: CGFloat {
+    view.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
   }
 
   /// Of the shares that come out at the same width as `fraction`, the
@@ -354,14 +369,20 @@ extension PaneContainerViewController {
   /// the user was looking at.
   func largestFraction(matching fraction: ColumnWidthFraction) -> ColumnWidthFraction {
     let width = resolvedWidth(fraction)
-    return ColumnWidthFraction.allCases.first { resolvedWidth($0) == width } ?? fraction
+    return ColumnWidthFraction.presets.first { resolvedWidth($0) == width } ?? fraction
   }
 
-  /// The shares `column` may take: all but the whole window for a pinned
-  /// column, whose width is the reserve the strip rests beside — at the
-  /// whole window the strip would have no room left to show.
+  /// The widest share `column` may take: two thirds for a pinned column,
+  /// whose width is the reserve the strip rests beside — any wider and
+  /// the strip would have next to no room left to show.
+  func maximumFraction(for column: ColumnModel) -> ColumnWidthFraction {
+    column.isPinned ? .twoThirds : .full
+  }
+
+  /// The presets `column` may take.
   func allowedFractions(for column: ColumnModel) -> [ColumnWidthFraction] {
-    ColumnWidthFraction.allCases.filter { !column.isPinned || $0 != .full }
+    let maximum = maximumFraction(for: column).value
+    return ColumnWidthFraction.presets.filter { $0.value <= maximum }
   }
 
   /// Give `column` the share `fraction` and the constant that goes with it.
@@ -382,20 +403,25 @@ extension PaneContainerViewController {
     if pinnedColumn(in: vc) != nil { applyLeadingInset(in: vc) }
   }
 
-  /// Step the focused column to the next share down, wrapping from the
-  /// smallest to the whole window. Shares the floor has squeezed onto the
-  /// width the column already has are stepped over: they would change
-  /// nothing on screen, and so are shares the column may not take. A
-  /// folded column's width is its strip's, so it is left alone.
+  /// Step the focused column to the next preset down, wrapping from the
+  /// smallest to the whole window; a dragged width steps to the preset
+  /// below it. Presets the floor has squeezed onto the width the column
+  /// already has are stepped over: they would change nothing on screen,
+  /// and so are presets the column may not take. A folded column's width
+  /// is its strip's, so it is left alone.
   public func cycleColumnWidth() {
     guard let column = columns[safe: focusedColumnIndex], !column.isFolded else { return }
     let allowed = allowedFractions(for: column)
     let current = resolvedWidth(column.widthFraction)
-    var fraction = column.widthFraction.next
-    while fraction != column.widthFraction,
-      resolvedWidth(fraction) == current || !allowed.contains(fraction)
-    {
-      fraction = fraction.next
+    // One lap at most.
+    let lap = sequence(first: column.widthFraction.next) { $0.next }
+      .prefix(ColumnWidthFraction.presets.count)
+    guard let fraction = lap.first(where: { resolvedWidth($0) != current && allowed.contains($0) })
+    else {
+      // Every preset is squeezed onto the current width: nothing to step
+      // to, and the share is kept for when the window widens.
+      showToast("Cycle Width (\(column.widthFraction.label))")
+      return
     }
     setFocusedColumnWidth(fraction, toast: "Cycle Width")
   }
@@ -412,7 +438,7 @@ extension PaneContainerViewController {
     if column.isPinned { applyLeadingInset(in: currentWorkspaceVC) }
     view.layoutSubtreeIfNeeded()
     scrollToColumn(at: focusedColumnIndex)
-    showToast("\(toast) (\(kept.rawValue))")
+    showToast("\(toast) (\(kept.label))")
   }
 
   /// The width a column at `fraction` of `baseWidth` asks for.
@@ -437,6 +463,18 @@ extension PaneContainerViewController {
     let usable = baseWidth - perimeter
     guard usable > 0, scale > 0 else { return nil }
     return (fraction * usable * scale).rounded(.down) / scale - handle
+  }
+
+  /// The share ``columnWidth`` resolves back to `width`. Half a device
+  /// pixel over, so the floor there lands on `width` rather than a pixel
+  /// short of it.
+  nonisolated static func columnFraction(
+    width: CGFloat, baseWidth: CGFloat, perimeter: CGFloat, handle: CGFloat,
+    scale: CGFloat
+  ) -> CGFloat? {
+    let usable = baseWidth - perimeter
+    guard usable > 0, scale > 0 else { return nil }
+    return (width + handle + 0.5 / scale) / usable
   }
 
   // MARK: - Column Reorder
@@ -645,18 +683,30 @@ extension PaneContainerViewController {
       startWidth: width, pullsLeadingEdge: pullingLeadingEdge, minimumWidth: minimumWidth)
   }
 
-  /// The share a drag lands on: of `candidates` (each share with the width
-  /// it resolves to, largest share first) wide enough for `minimumWidth`,
-  /// the one nearest `requestedWidth`. Shares the floor has squeezed to
-  /// the same width tie, and the largest of them wins. Nil when none is
-  /// wide enough, which leaves the column as it is.
-  nonisolated static func snappedFraction(
-    requestedWidth: CGFloat, minimumWidth: CGFloat,
-    candidates: [(fraction: ColumnWidthFraction, width: CGFloat)]
-  ) -> ColumnWidthFraction? {
+  /// How near a preset a dragged width has to come to be held there.
+  static let columnSnapDistance: CGFloat = 12
+
+  /// The width a drag lands on: `requestedWidth` held between the bounds,
+  /// or the preset of `presets` (each with the width it resolves to,
+  /// largest first) nearest it when that is within `snapDistance`. A
+  /// preset comes back as itself, so presets adding up to one still fill
+  /// the window exactly. Presets the floor has squeezed to the same width
+  /// tie, and the largest of them wins. Nil when the bounds cross, which
+  /// leaves the column as it is.
+  nonisolated static func draggedWidth(
+    requestedWidth: CGFloat, minimumWidth: CGFloat, maximumWidth: CGFloat,
+    presets: [(fraction: ColumnWidthFraction, width: CGFloat)], snapDistance: CGFloat
+  ) -> (preset: ColumnWidthFraction?, width: CGFloat)? {
+    guard minimumWidth <= maximumWidth else { return nil }
+    let width = min(max(requestedWidth, minimumWidth), maximumWidth)
     // `min(by:)` keeps the first of equals, and the list runs largest first.
-    candidates.filter { $0.width >= minimumWidth }
-      .min { abs($0.width - requestedWidth) < abs($1.width - requestedWidth) }?.fraction
+    if let nearest = presets.filter({ $0.width >= minimumWidth && $0.width <= maximumWidth })
+      .min(by: { abs($0.width - width) < abs($1.width - width) }),
+      abs(nearest.width - width) <= snapDistance
+    {
+      return (nearest.fraction, nearest.width)
+    }
+    return (nil, width)
   }
 
   /// What a horizontal handle's drag does: which column it resizes, and
@@ -705,12 +755,11 @@ extension PaneContainerViewController {
     return gripColumn.isFolded ? nil : (gripColumn, false)
   }
 
-  /// Snap a column to the share nearest where the drag has the pointer.
+  /// Size a column to where the drag has the pointer, held to a preset
+  /// once it comes within ``columnSnapDistance`` of one.
   ///
   /// The width is measured from the press, not stepped per event: a width
-  /// that only moves between shares would swallow every small step. The
-  /// shares are the only widths a column has, so the divider jumps between
-  /// them rather than following the pointer exactly.
+  /// held at a preset would otherwise swallow every small step out of it.
   ///
   /// Pulling the trailing edge is the plain case: every divider to the
   /// right of the column moves with it.
@@ -725,26 +774,35 @@ extension PaneContainerViewController {
   ///
   /// LIMITATION: the scroll can only give back what it has taken, so
   /// shrinking from the leading edge stops once the strip is against its
-  /// leading end, so only shares at least as wide as the start less that
-  /// scroll are on offer. Letting the far edge start moving there is the
+  /// leading end, so the column goes no narrower than the start less that
+  /// scroll. Letting the far edge start moving there is the
   /// behaviour the scroll exists to avoid, and growing again is what buys
   /// the next shrink back. ``columnResizeTarget`` keeps the pull off a
   /// strip that has no scroll at all.
   func resizeColumn(_ column: ColumnModel, following drag: ColumnDrag) {
     // Fold owns the width, should the column fold mid-drag.
-    guard !column.isFolded, let previousWidth = column.laidOutWidth else { return }
-    let candidates = allowedFractions(for: column).compactMap { fraction in
+    guard !column.isFolded, let previousWidth = column.laidOutWidth,
+      let maximumWidth = resolvedWidth(maximumFraction(for: column))
+    else { return }
+    let presets = allowedFractions(for: column).compactMap { fraction in
       resolvedWidth(fraction).map { (fraction: fraction, width: $0) }
     }
     guard
-      let fraction = Self.snappedFraction(
-        requestedWidth: drag.requestedWidth, minimumWidth: drag.minimumWidth,
-        candidates: candidates),
+      let dragged = Self.draggedWidth(
+        requestedWidth: drag.requestedWidth,
+        // Below the floor the column shows the floor; the share kept is
+        // the one for the width on screen.
+        minimumWidth: max(drag.minimumWidth, Self.minPaneWidth),
+        maximumWidth: maximumWidth, presets: presets, snapDistance: Self.columnSnapDistance),
+      let fraction = dragged.preset ?? fraction(forWidth: dragged.width),
       fraction != column.widthFraction
     else { return }
     let originX = scrollView.contentView.bounds.origin.x
     setWidthFraction(fraction, of: column)
-    guard drag.pullsLeadingEdge, let width = resolvedWidth(fraction) else { return }
+    // A share that lands on the same pixel width moves nothing, and the
+    // layout pass below is too dear to run on every mouse-move for it.
+    guard drag.pullsLeadingEdge, let width = resolvedWidth(fraction), width != previousWidth
+    else { return }
     let applied = width - previousWidth
     // The origin is written against the strip's new width, so the layout
     // has to settle first — the clip view would otherwise clamp the move to

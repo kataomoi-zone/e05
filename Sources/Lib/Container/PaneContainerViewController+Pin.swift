@@ -151,8 +151,8 @@ extension PaneContainerViewController {
   /// path can settle everything in one shot later.
   func applyPin(_ column: ColumnModel, in vc: WorkspaceViewController) {
     column.isPinned = true
-    // See `allowedFractions(for:)`.
-    if column.widthFraction == .full { setWidthFraction(.twoThirds, of: column) }
+    let maximum = maximumFraction(for: column)
+    if column.widthFraction.value > maximum.value { setWidthFraction(maximum, of: column) }
     // Swap the stack height pin for an overlay top/bottom/leading pin.
     // The width constraint is self-referential, so it survives the
     // reparent untouched and keeps the column at its current width.

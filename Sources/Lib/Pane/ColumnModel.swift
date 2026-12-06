@@ -1,28 +1,63 @@
 import AppKit
 
-/// A column's width as a share of its workspace's width. Four fixed
-/// shares rather than any number: the cycle, the drag's snapping and the
-/// saved session all compare them as values.
-public enum ColumnWidthFraction: String, Codable, CaseIterable, Sendable {
-  // Largest first: the order the cycle steps through.
-  case full = "1"
-  case twoThirds = "2/3"
-  case half = "1/2"
-  case third = "1/3"
+/// A column's width as a share of its workspace's width, kept as a share
+/// rather than points so it follows the window. A drag leaves any share;
+/// the cycle, the width actions and the layouts pick from ``presets``.
+public struct ColumnWidthFraction: Hashable, Sendable {
+  public let value: CGFloat
 
-  public var value: CGFloat {
-    switch self {
-    case .full: 1
-    case .twoThirds: 2.0 / 3
-    case .half: 1.0 / 2
-    case .third: 1.0 / 3
+  public init(_ value: CGFloat) {
+    self.value = min(max(value, 0), 1)
+  }
+
+  public static let full = Self(1)
+  public static let twoThirds = Self(2.0 / 3)
+  public static let half = Self(1.0 / 2)
+  public static let third = Self(1.0 / 3)
+
+  /// Largest first: the order the cycle steps through.
+  public static let presets: [Self] = [.full, .twoThirds, .half, .third]
+
+  private static let presetLabels: [Self: String] = [
+    .full: "1", .twoThirds: "2/3", .half: "1/2", .third: "1/3",
+  ]
+
+  /// "1/2" for a preset, a percentage for any other share.
+  public var label: String {
+    Self.presetLabels[self] ?? "\(Int((value * 100).rounded()))%"
+  }
+
+  /// The largest preset below this share, wrapping from the smallest back
+  /// to the whole.
+  public var next: Self {
+    Self.presets.first { $0.value < value } ?? .full
+  }
+}
+
+/// A preset is saved as the fraction it reads as, so a saved session reads
+/// the same in a build that knows only the presets; any other share as a
+/// number.
+extension ColumnWidthFraction: Codable {
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.singleValueContainer()
+    if let label = try? container.decode(String.self) {
+      guard let preset = Self.presetLabels.first(where: { $0.value == label })?.key else {
+        throw DecodingError.dataCorruptedError(
+          in: container, debugDescription: "Unknown width fraction \(label)")
+      }
+      self = preset
+    } else {
+      self.init(CGFloat(try container.decode(Double.self)))
     }
   }
 
-  /// The next share down, wrapping from the smallest back to the whole.
-  public var next: ColumnWidthFraction {
-    let all = Self.allCases
-    return all[(all.firstIndex(of: self)! + 1) % all.count]
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.singleValueContainer()
+    if let label = Self.presetLabels[self] {
+      try container.encode(label)
+    } else {
+      try container.encode(Double(value))
+    }
   }
 }
 
@@ -77,8 +112,8 @@ public final class ColumnModel {
   /// flow into a fixed leading overlay so it stays on screen while the
   /// other columns scroll *under* it (CSS `position: sticky`). At most
   /// one column per workspace is pinned. A pinned column still resizes
-  /// and folds, but never to `.full`: its width is the leading reserve
-  /// the scrolling columns sit beside. The `heightPin` to the stack is
+  /// and folds, but no wider than two thirds: its width is the leading
+  /// reserve the scrolling columns sit beside. The `heightPin` to the stack is
   /// swapped for an overlay top/bottom pin in `pinColumn`, and
   /// `unpinColumn` puts it back in the stack.
   /// Persisted across session restore via `SessionState.ColumnState.isPinned`.

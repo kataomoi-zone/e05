@@ -53,11 +53,23 @@ struct ColumnWidthTests {
     #expect(width(1.0 / 2, base: 0) == nil)
     #expect(width(1.0 / 2, base: 6) == nil)
   }
+
+  @Test("a dragged width's share resolves back to that width", arguments: [CGFloat(1), 2])
+  func fractionRoundTrips(scale: CGFloat) throws {
+    // Every width on the device-pixel grid, as laid-out widths are: a
+    // share computed without care comes back a pixel short on many.
+    for dragged in stride(from: CGFloat(200), to: 1160, by: 1 / scale) {
+      let fraction = try #require(
+        PaneContainerViewController.columnFraction(
+          width: dragged, baseWidth: 1180, perimeter: 6, handle: 6, scale: scale))
+      #expect(width(fraction, base: 1180, scale: scale) == dragged)
+    }
+  }
 }
 
 @Suite("ColumnWidthFraction")
 struct ColumnWidthFractionTests {
-  @Test("the cycle steps down through the shares and wraps to the whole")
+  @Test("the cycle steps down through the presets and wraps to the whole")
   func cycleOrder() {
     #expect(ColumnWidthFraction.full.next == .twoThirds)
     #expect(ColumnWidthFraction.twoThirds.next == .half)
@@ -65,54 +77,92 @@ struct ColumnWidthFractionTests {
     #expect(ColumnWidthFraction.third.next == .full)
   }
 
-  @Test("a share is saved as the fraction it reads as")
+  @Test("a dragged share steps to the preset below it")
+  func cycleFromDragged() {
+    #expect(ColumnWidthFraction(0.6).next == .half)
+    #expect(ColumnWidthFraction(0.9).next == .twoThirds)
+    #expect(ColumnWidthFraction(0.2).next == .full)
+  }
+
+  @Test("a preset is saved as the fraction it reads as, any other share as a number")
   func encoding() throws {
-    let data = try JSONEncoder().encode([ColumnWidthFraction.twoThirds])
-    #expect(String(decoding: data, as: UTF8.self) == #"["2\/3"]"#)
-    #expect(try JSONDecoder().decode([ColumnWidthFraction].self, from: data) == [.twoThirds])
+    let shares = [ColumnWidthFraction.twoThirds, ColumnWidthFraction(0.25)]
+    let data = try JSONEncoder().encode(shares)
+    #expect(String(decoding: data, as: UTF8.self) == #"["2\/3",0.25]"#)
+    #expect(try JSONDecoder().decode([ColumnWidthFraction].self, from: data) == shares)
+  }
+
+  @Test("an unknown fraction fails to decode")
+  func unknownLabel() {
+    #expect(throws: DecodingError.self) {
+      try JSONDecoder().decode([ColumnWidthFraction].self, from: Data(#"["3/4"]"#.utf8))
+    }
+  }
+
+  @Test("labels")
+  func labels() {
+    #expect(ColumnWidthFraction.half.label == "1/2")
+    #expect(ColumnWidthFraction(0.625).label == "63%")
   }
 }
 
-@Suite("PaneContainerViewController.snappedFraction")
-struct SnappedFractionTests {
+@Suite("PaneContainerViewController.draggedWidth")
+struct DraggedWidthTests {
   /// The plan's 1440pt window, sidebar pinned, no drawer.
   private let roomy: [(fraction: ColumnWidthFraction, width: CGFloat)] = [
     (.full, 1168), (.twoThirds, 776), (.half, 581), (.third, 385),
   ]
 
-  private func snap(
-    _ requested: CGFloat, minimum: CGFloat = 0,
-    _ candidates: [(fraction: ColumnWidthFraction, width: CGFloat)]? = nil
-  ) -> ColumnWidthFraction? {
-    PaneContainerViewController.snappedFraction(
-      requestedWidth: requested, minimumWidth: minimum, candidates: candidates ?? roomy)
+  private func drag(
+    _ requested: CGFloat, minimum: CGFloat = 200, maximum: CGFloat = 1168,
+    _ presets: [(fraction: ColumnWidthFraction, width: CGFloat)]? = nil
+  ) -> (preset: ColumnWidthFraction?, width: CGFloat)? {
+    PaneContainerViewController.draggedWidth(
+      requestedWidth: requested, minimumWidth: minimum, maximumWidth: maximum,
+      presets: presets ?? roomy, snapDistance: 12)
   }
 
-  @Test("the share nearest the pointer wins")
-  func nearest() {
-    #expect(snap(700) == .twoThirds)
-    #expect(snap(500) == .half)
-    #expect(snap(100) == .third)
-    #expect(snap(2000) == .full)
+  @Test("the width follows the pointer away from the presets")
+  func follows() {
+    #expect(drag(700)?.preset == nil)
+    #expect(drag(700)?.width == 700)
+    #expect(drag(470)?.width == 470)
   }
 
-  @Test("a leading-edge pull keeps to shares the scroll can pay for")
-  func minimumFiltersBeforeNearest() {
+  @Test("near a preset the width is held at it")
+  func snaps() {
+    #expect(drag(770)?.preset == .twoThirds)
+    #expect(drag(770)?.width == 776)
+    #expect(drag(593)?.preset == .half)
+    #expect(drag(594)?.preset == nil)
+  }
+
+  @Test("the width stays between the bounds")
+  func clamps() {
+    #expect(drag(50)?.width == 200)
+    #expect(drag(2000)?.preset == .full)
+    #expect(drag(2000, maximum: 776)?.preset == .twoThirds)
+    #expect(drag(900, maximum: 850)?.width == 850)
+  }
+
+  @Test("a leading-edge pull goes no narrower than the scroll can pay for")
+  func minimumHolds() {
     // Started at 776 with 120pt of scroll: 656 is as narrow as it goes,
-    // and the nearest share to the pointer, 581, is below that.
-    #expect(snap(600, minimum: 656) == .twoThirds)
+    // and the preset near the pointer, 581, is below that.
+    #expect(drag(585, minimum: 656)?.width == 656)
+    #expect(drag(585, minimum: 656)?.preset == nil)
   }
 
-  @Test("no share wide enough leaves the column alone")
+  @Test("crossed bounds leave the column alone")
   func nothingFits() {
-    #expect(snap(600, minimum: 1200) == nil)
+    #expect(drag(600, minimum: 1200) == nil)
   }
 
-  @Test("shares the floor squeezed together land on the largest")
+  @Test("presets the floor squeezed together land on the largest")
   func tiesGoToLargest() {
     let squeezed: [(fraction: ColumnWidthFraction, width: CGFloat)] = [
       (.full, 775), (.twoThirds, 514), (.half, 320), (.third, 320),
     ]
-    #expect(snap(300, squeezed) == .half)
+    #expect(drag(315, squeezed)?.preset == .half)
   }
 }
