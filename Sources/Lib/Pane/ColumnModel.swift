@@ -114,6 +114,9 @@ public final class ColumnModel {
   /// an undone close), so resolving the workspace's widths leaves that
   /// constant to the animation. The animation resolves it when it ends.
   var isAnimatingWidth = false
+  /// Counts the width slides the column has been given, so a slide that
+  /// ends after a newer one began leaves the column to the newer one.
+  var widthSlide = 0
 
   /// Whether the column is folded (collapsed to a narrow strip showing
   /// only its title). ``widthFraction`` keeps the share it unfolds to.

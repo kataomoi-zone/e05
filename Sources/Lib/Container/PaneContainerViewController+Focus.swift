@@ -447,11 +447,73 @@ extension PaneContainerViewController {
     let largest = largestFraction(matching: fraction)
     let kept =
       allowed.contains(largest) ? largest : allowed.first { $0.value < largest.value } ?? .third
-    setWidthFraction(kept, of: column)
-    if column.isPinned { applyLeadingInset(in: currentWorkspaceVC) }
-    view.layoutSubtreeIfNeeded()
-    scrollToColumn(at: focusedColumnIndex)
+    slideColumnWidths([(column, kept)], thenScrollTo: focusedColumnIndex, mode: .frameIn)
     showToast("\(toast) (\(kept.label))")
+  }
+
+  /// Give each column its share, sliding the widths and the scroll to the
+  /// column at `scrollIndex` there together. The scroll target is read
+  /// from the layout at the new widths, before the widths go back to
+  /// where the slide starts.
+  ///
+  /// LIMITATION: a change that takes in a pinned column lands at once. The
+  /// strip's leading inset follows the pinned width, and an inset does not
+  /// animate, so the strip would jump while the pinned column slid.
+  func slideColumnWidths(
+    _ changes: [(column: ColumnModel, fraction: ColumnWidthFraction)],
+    thenScrollTo scrollIndex: Int, mode: ColumnScrollMode
+  ) {
+    let touchesPinned = changes.contains(where: \.column.isPinned)
+    guard view.window != nil, !touchesPinned else {
+      for change in changes { setWidthFraction(change.fraction, of: change.column) }
+      if touchesPinned { applyLeadingInset(in: currentWorkspaceVC) }
+      view.layoutSubtreeIfNeeded()
+      scrollToColumn(at: scrollIndex, mode: mode)
+      return
+    }
+    let slides = changes.compactMap { change in
+      change.column.widthConstraint.map { constraint in
+        // A column still sliding starts from where it is on screen; its
+        // constant already holds where that slide was going.
+        let shown =
+          change.column.isAnimatingWidth
+          ? change.column.containerView.layer?.presentation()?.bounds.width : nil
+        return (column: change.column, constraint: constraint, start: shown ?? constraint.constant)
+      }
+    }
+    let originX = scrollView.contentView.bounds.origin.x
+    for change in changes { setWidthFraction(change.fraction, of: change.column) }
+    view.layoutSubtreeIfNeeded()
+    let scrollTarget = columns[safe: scrollIndex].flatMap {
+      computeScrollTargetX(for: $0, mode: mode)
+    }
+    let ends = slides.map(\.constraint.constant)
+    for slide in slides {
+      slide.constraint.constant = slide.start
+      slide.column.isAnimatingWidth = true
+      slide.column.widthSlide += 1
+    }
+    view.layoutSubtreeIfNeeded()
+    // A strip that shrank at the new widths had its scroll clamped to fit;
+    // the slide starts from where the scroll was.
+    scrollView.contentView.setBoundsOrigin(NSPoint(x: originX, y: 0))
+    let landings = slides.map { (column: $0.column, slide: $0.column.widthSlide) }
+    let land: @MainActor @Sendable () -> Void = { [weak self] in
+      // A later slide of the same column owns it now, and lands it itself.
+      // Anything else that wrote the width meanwhile, a drag or a fold, is
+      // settled by resolving the share the column holds now.
+      for landing in landings where landing.column.widthSlide == landing.slide {
+        landing.column.isAnimatingWidth = false
+        // The window may have changed width while the slide ran.
+        self?.setWidthFraction(landing.column.widthFraction, of: landing.column)
+        // The column may have been pinned while it slid.
+        if landing.column.isPinned, let self { self.applyLeadingInset(in: self.currentWorkspaceVC) }
+      }
+    }
+    animatePaneLayoutChange(completion: land) {
+      for (slide, end) in zip(slides, ends) { slide.constraint.animator().constant = end }
+    }
+    if let scrollTarget { animateScroll(toX: scrollTarget) }
   }
 
   /// The columns `layout` sizes when started from `start`: as many as it
@@ -483,7 +545,12 @@ extension PaneContainerViewController {
   /// beside a pinned column it leaves out shares what the pinned column
   /// leaves of the window instead.
   func applyColumnLayout(_ layout: ColumnLayout, from start: ColumnModel) {
-    guard let run = layoutRun(layout, from: start) else { return }
+    guard let run = layoutRun(layout, from: start),
+      // A pinned column is already at the leading edge; the strip's part
+      // of the run follows it there.
+      let lead = run.first(where: { !$0.isPinned }),
+      let index = columns.firstIndex(where: { $0 === lead })
+    else { return }
     let pinnedOutside = columns.first { pinned in
       pinned.isPinned && !pinned.isFolded && !run.contains { $0 === pinned }
     }
@@ -491,18 +558,9 @@ extension PaneContainerViewController {
     let fractions = layout.fractions.map {
       room == 1 ? $0 : ColumnWidthFraction($0.value * room)
     }
-    for (column, fraction) in zip(run, fractions) {
-      setWidthFraction(fraction, of: column)
-    }
-    if run.contains(where: \.isPinned) { applyLeadingInset(in: currentWorkspaceVC) }
-    view.layoutSubtreeIfNeeded()
-    // A pinned column is already at the leading edge; the strip's part of
-    // the run follows it there.
-    if let lead = run.first(where: { !$0.isPinned }),
-      let index = columns.firstIndex(where: { $0 === lead })
-    {
-      scrollToColumn(at: index, mode: .alignLeft)
-    }
+    slideColumnWidths(
+      Array(zip(run, fractions)).map { (column: $0, fraction: $1) },
+      thenScrollTo: index, mode: .alignLeft)
     showToast("Layout \(layout.rawValue)")
   }
 
