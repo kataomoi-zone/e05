@@ -807,9 +807,12 @@ extension PaneContainerViewController {
     // to the column the user reached for, not to the new focus.
     weak var target: ColumnModel?
     var drag: ColumnDrag?
+    var pair: ColumnPairDrag?
     handle.onDragBegan = { [weak self, weak gripColumn] in
       guard let self, let gripColumn else { return }
-      let resolved = self.columnResizeTarget(grippedBy: gripColumn)
+      pair =
+        NSEvent.modifierFlags.contains(.option) ? self.beginPairDrag(grippedBy: gripColumn) : nil
+      let resolved = pair == nil ? self.columnResizeTarget(grippedBy: gripColumn) : nil
       target = resolved?.column
       drag = resolved.flatMap {
         self.beginColumnDrag($0.column, pullingLeadingEdge: $0.pullsLeadingEdge)
@@ -817,8 +820,13 @@ extension PaneContainerViewController {
     }
     handle.onDrag = { [weak self] deltaX in
       drag?.travel += deltaX
-      guard let self, let column = target, let drag else { return }
-      self.resizeColumn(column, following: drag)
+      pair?.travel += deltaX
+      guard let self else { return }
+      if let pair {
+        self.resizePair(following: pair)
+      } else if let column = target, let drag {
+        self.resizeColumn(column, following: drag)
+      }
     }
     installColumnLayoutGestures(on: handle, from: gripColumn)
     return handle
@@ -876,6 +884,97 @@ extension PaneContainerViewController {
       startWidth: width, pullsLeadingEdge: pullingLeadingEdge, minimumWidth: minimumWidth)
   }
 
+  /// One ⌥-drag of a divider, trading width between the columns either
+  /// side of it: what each started at, and how far the pointer has gone.
+  struct ColumnPairDrag {
+    weak var leading: ColumnModel?
+    weak var trailing: ColumnModel?
+    let startLeading: CGFloat
+    let startTrailing: CGFloat
+    var travel: CGFloat = 0
+  }
+
+  /// The pair a divider trades between: the column on its left and the one
+  /// on its right. Nil for the last divider, which has nothing on its
+  /// right, and when either column is folded, whose width is the fold's.
+  /// The pinned column's handle has no strip column of its own beside it,
+  /// so it is not offered one either.
+  func beginPairDrag(grippedBy gripColumn: ColumnModel) -> ColumnPairDrag? {
+    let strip = columns.filter { !$0.isPinned }
+    guard let index = strip.firstIndex(where: { $0 === gripColumn }),
+      let trailing = strip[safe: index + 1],
+      !gripColumn.isFolded, !trailing.isFolded,
+      let startLeading = gripColumn.laidOutWidth, let startTrailing = trailing.laidOutWidth
+    else { return nil }
+    return ColumnPairDrag(
+      leading: gripColumn, trailing: trailing, startLeading: startLeading,
+      startTrailing: startTrailing)
+  }
+
+  /// The two widths a pair drag lands on. Their sum stays what it started
+  /// at, so the pair's outer edges hold still and only the divider moves.
+  /// Each stays between `minimum` and `maximum`, and the split is held at
+  /// 1:2, 1:1 or 2:1 once it comes within `snapDistance` of one inside
+  /// those bounds. The leading width is floored to a device pixel, so both
+  /// are whole pixels when the start widths are. Nil when the bounds leave
+  /// the pair no split.
+  nonisolated static func tradedWidths(
+    startLeading: CGFloat, startTrailing: CGFloat, travel: CGFloat, minimum: CGFloat,
+    maximum: CGFloat, snapDistance: CGFloat, scale: CGFloat
+  ) -> (leading: CGFloat, trailing: CGFloat)? {
+    let total = startLeading + startTrailing
+    let lower = max(minimum, total - maximum)
+    let upper = min(maximum, total - minimum)
+    guard lower <= upper, scale > 0 else { return nil }
+    var leading = min(max(startLeading + travel, lower), upper)
+    let splits = [1.0 / 3, 1.0 / 2, 2.0 / 3].map { ((), total * $0) }
+      .filter { (lower...upper).contains($0.1) }
+    if let split = nearest(splits, to: leading, within: snapDistance) {
+      leading = split.1
+    }
+    leading = (leading * scale).rounded(.down) / scale
+    return (leading, total - leading)
+  }
+
+  /// Of `targets`, each a value with the width it stands for, the one whose
+  /// width is nearest `width`, when that is within `distance`. Ties go to
+  /// the first.
+  nonisolated static func nearest<Target>(
+    _ targets: [(Target, CGFloat)], to width: CGFloat, within distance: CGFloat
+  ) -> (Target, CGFloat)? {
+    // `min(by:)` keeps the first of equals.
+    guard let nearest = targets.min(by: { abs($0.1 - width) < abs($1.1 - width) }),
+      abs(nearest.1 - width) <= distance
+    else { return nil }
+    return nearest
+  }
+
+  /// Trade width between the pair to where the drag has the pointer. The
+  /// strip is left-packed, so with the pair's sum unchanged nothing outside
+  /// it moves and no scroll is needed.
+  func resizePair(following drag: ColumnPairDrag) {
+    guard let leading = drag.leading, let trailing = drag.trailing,
+      !leading.isFolded, !trailing.isFolded,
+      // Neither is pinned, so each may take the whole window.
+      let maximum = resolvedWidth(.full),
+      let widths = Self.tradedWidths(
+        startLeading: drag.startLeading, startTrailing: drag.startTrailing,
+        travel: drag.travel, minimum: Self.minPaneWidth, maximum: maximum,
+        snapDistance: Self.columnSnapDistance, scale: backingScale),
+      let leadingFraction = fractionKeepingPresets(forWidth: widths.leading),
+      let trailingFraction = fractionKeepingPresets(forWidth: widths.trailing)
+    else { return }
+    setWidthFraction(leadingFraction, of: leading)
+    setWidthFraction(trailingFraction, of: trailing)
+  }
+
+  /// The share for `width`, as a preset when one resolves to exactly that
+  /// width, so a pair traded to 1:1 across the window reads as two halves.
+  func fractionKeepingPresets(forWidth width: CGFloat) -> ColumnWidthFraction? {
+    ColumnWidthFraction.presets.first { width > Self.minPaneWidth && resolvedWidth($0) == width }
+      ?? fraction(forWidth: width)
+  }
+
   /// How near a preset a dragged width has to come to be held there.
   static let columnSnapDistance: CGFloat = 12
 
@@ -892,12 +991,11 @@ extension PaneContainerViewController {
   ) -> (preset: ColumnWidthFraction?, width: CGFloat)? {
     guard minimumWidth <= maximumWidth else { return nil }
     let width = min(max(requestedWidth, minimumWidth), maximumWidth)
-    // `min(by:)` keeps the first of equals, and the list runs largest first.
-    if let nearest = presets.filter({ $0.width >= minimumWidth && $0.width <= maximumWidth })
-      .min(by: { abs($0.width - width) < abs($1.width - width) }),
-      abs(nearest.width - width) <= snapDistance
-    {
-      return (nearest.fraction, nearest.width)
+    // The list runs largest first, so a tie goes to the largest.
+    let inBounds = presets.filter { (minimumWidth...maximumWidth).contains($0.width) }
+      .map { ($0.fraction, $0.width) }
+    if let preset = nearest(inBounds, to: width, within: snapDistance) {
+      return preset
     }
     return (nil, width)
   }

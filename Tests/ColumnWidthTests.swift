@@ -249,3 +249,64 @@ struct PaneLayoutHeightsTests {
     #expect(heights([60, 60], run: [0, 1], [2.0 / 3, 1.0 / 3]) == nil)
   }
 }
+
+@Suite("PaneContainerViewController.tradedWidths")
+struct TradedWidthsTests {
+  private func trade(
+    _ leading: CGFloat, _ trailing: CGFloat, travel: CGFloat, maximum: CGFloat = 2000,
+    scale: CGFloat = 1
+  ) -> (leading: CGFloat, trailing: CGFloat)? {
+    PaneContainerViewController.tradedWidths(
+      startLeading: leading, startTrailing: trailing, travel: travel, minimum: 200,
+      maximum: maximum, snapDistance: 12, scale: scale)
+  }
+
+  @Test("the pair's sum holds while the divider follows the pointer")
+  func holdsSum() throws {
+    let traded = try #require(trade(581, 581, travel: -40))
+    #expect(traded.leading == 541)
+    #expect(traded.trailing == 621)
+  }
+
+  @Test("near 1:2, 1:1 or 2:1 the split is held there")
+  func snapsToSplits() throws {
+    #expect(try #require(trade(500, 700, travel: 95)).leading == 600)
+    #expect(try #require(trade(600, 600, travel: -190)).leading == 400)
+    #expect(try #require(trade(600, 600, travel: 30)).leading == 630)
+  }
+
+  @Test("each side keeps the minimum")
+  func keepsMinimum() throws {
+    let traded = try #require(trade(400, 400, travel: 500))
+    #expect(traded.leading == 600)
+    #expect(traded.trailing == 200)
+  }
+
+  @Test("neither side grows past the whole window")
+  func keepsMaximum() throws {
+    let traded = try #require(trade(1168, 1168, travel: 300, maximum: 1168))
+    #expect(traded.leading == 1168)
+    #expect(traded.trailing == 1168)
+  }
+
+  @Test("a split outside the bounds does not pull a side past them")
+  func snapStaysInBounds() throws {
+    // 1:2 of 580 sits at 193.3, below the 200 minimum and within the snap
+    // distance of it.
+    let traded = try #require(trade(290, 290, travel: -200))
+    #expect(traded.leading == 200)
+    #expect(traded.trailing == 380)
+  }
+
+  @Test("the split lands on a device pixel")
+  func pixelGrid() throws {
+    let traded = try #require(trade(581, 581, travel: 33.3, scale: 2))
+    #expect(traded.leading == 614)
+    #expect(traded.leading + traded.trailing == 1162)
+  }
+
+  @Test("a pair too narrow for two minimums is left alone")
+  func tooNarrow() {
+    #expect(trade(150, 200, travel: 10) == nil)
+  }
+}
