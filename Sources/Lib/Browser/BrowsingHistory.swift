@@ -296,24 +296,41 @@ public final class BrowsingHistory {
       bind: { sqlite3_bind_int($0, 1, Int32(limit)) })
   }
 
-  /// Search history by URL or title substring (case-insensitive).
+  /// `mostRecent` narrowed to the pages whose URL or title holds every
+  /// whitespace-separated word of `searchText` (case-insensitive for
+  /// ASCII, as SQLite's `LIKE`). A blank query matches everything.
   public func search(query searchText: String, limit: Int = 50) -> [Entry] {
-    let escaped =
-      searchText
-      .replacingOccurrences(of: "\\", with: "\\\\")
-      .replacingOccurrences(of: "%", with: "\\%")
-      .replacingOccurrences(of: "_", with: "\\_")
-    let pattern = "%\(escaped)%"
+    let patterns = searchText.split(whereSeparator: \.isWhitespace).map { word in
+      let escaped =
+        word
+        .replacingOccurrences(of: "\\", with: "\\\\")
+        .replacingOccurrences(of: "%", with: "\\%")
+        .replacingOccurrences(of: "_", with: "\\_")
+      return "%\(escaped)%"
+    }
+    guard !patterns.isEmpty else { return mostRecent(limit: limit) }
+    let conditions = Array(
+      repeating: "(h.url LIKE ? ESCAPE '\\' OR h.title LIKE ? ESCAPE '\\')",
+      count: patterns.count
+    ).joined(separator: " AND ")
     return query(
       sql: """
-        SELECT id, url, title, visited_at FROM history
-        WHERE url LIKE ? ESCAPE '\\' OR title LIKE ? ESCAPE '\\'
-        ORDER BY visited_at DESC LIMIT ?
+        SELECT h.id, h.url, h.title, h.visited_at FROM history h
+        INNER JOIN (
+            SELECT url, MAX(visited_at) AS max_visited FROM history GROUP BY url
+        ) latest ON h.url = latest.url AND h.visited_at = latest.max_visited
+        WHERE \(conditions)
+        ORDER BY h.visited_at DESC LIMIT ?
         """,
       bind: { stmt in
-        _ = pattern.withCString { sqlite3_bind_text(stmt, 1, $0, -1, SQLITE_TRANSIENT) }
-        _ = pattern.withCString { sqlite3_bind_text(stmt, 2, $0, -1, SQLITE_TRANSIENT) }
-        sqlite3_bind_int(stmt, 3, Int32(limit))
+        for (index, pattern) in patterns.enumerated() {
+          for column in [2 * index + 1, 2 * index + 2] {
+            _ = pattern.withCString {
+              sqlite3_bind_text(stmt, Int32(column), $0, -1, SQLITE_TRANSIENT)
+            }
+          }
+        }
+        sqlite3_bind_int(stmt, Int32(2 * patterns.count + 1), Int32(limit))
       }
     )
   }

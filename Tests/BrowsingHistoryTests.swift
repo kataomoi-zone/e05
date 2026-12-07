@@ -85,6 +85,34 @@ struct BrowsingHistoryTests {
     #expect(results.count == 1)
   }
 
+  @Test("search needs every word, in the URL or the title")
+  func searchEveryWord() {
+    let history = BrowsingHistory(inMemory: true)
+    history.recordVisit(url: "https://github.com/a/vutusi", title: "Release")
+    history.recordVisit(url: "https://github.com/b/other", title: "Other")
+
+    let results = history.search(query: " github  release ")
+    #expect(results.map(\.url) == ["https://github.com/a/vutusi"])
+  }
+
+  @Test("search shows a page once, at its latest visit")
+  func searchOnePerPage() {
+    let history = BrowsingHistory(inMemory: true)
+    history.recordVisit(url: "https://example.com", title: "Example")
+    history.recordVisit(url: "https://other.com", title: "Other")
+    history.recordVisit(url: "https://example.com", title: "Example")
+
+    #expect(history.search(query: "example").count == 1)
+  }
+
+  @Test("a blank search lists recent pages")
+  func searchBlank() {
+    let history = BrowsingHistory(inMemory: true)
+    history.recordVisit(url: "https://example.com", title: "Example")
+
+    #expect(history.search(query: "  ").count == 1)
+  }
+
   @Test("updateTitle updates most recent entry")
   func updateTitle() {
     let history = BrowsingHistory(inMemory: true)
