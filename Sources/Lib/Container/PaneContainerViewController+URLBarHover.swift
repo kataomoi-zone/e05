@@ -84,6 +84,9 @@ extension PaneContainerViewController {
     // schedule that was dead on arrival — which keeps the in / out
     // counters from drifting apart for no good reason.
     guard focusedPane?.id == pane.id else { return }
+    // A sheet (a download's save panel, say) greys the window and takes
+    // its clicks, so a bar peeking out behind it can't be used.
+    guard view.window?.attachedSheet == nil else { return }
     // A hit zone enter also abandons any pending close — a peek
     // that's about to open shouldn't be torn down by a stale
     // collapse from the previous session.
@@ -108,6 +111,7 @@ extension PaneContainerViewController {
         // fast focus change between scheduling and firing would
         // otherwise unfurl the bar on a no-longer-active pane.
         guard self.focusedPane?.id == pane.id else { return }
+        guard self.view.window?.attachedSheet == nil else { return }
         pane.setURLBarPeek(true)
       }
     }
