@@ -335,10 +335,12 @@ public final class BrowsingHistory {
     )
   }
 
-  /// Delete a single history entry.
+  /// Delete the page of entry `id`: every visit to its URL. The lists
+  /// show a page once, at its latest visit, so deleting only that visit
+  /// would bring the page back under the one before.
   public func delete(id: Int64) {
     guard let db else { return }
-    let sql = "DELETE FROM history WHERE id = ?"
+    let sql = "DELETE FROM history WHERE url = (SELECT url FROM history WHERE id = ?)"
     var stmt: OpaquePointer?
     guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK,
       let stmt

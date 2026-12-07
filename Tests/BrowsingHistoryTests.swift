@@ -149,6 +149,19 @@ struct BrowsingHistoryTests {
     #expect(aRow?.title == "A3")
   }
 
+  @Test("deleting a page removes its earlier visits too")
+  func deleteEveryVisit() throws {
+    let history = BrowsingHistory(inMemory: true)
+    history.recordVisit(url: "https://a.com", title: "A")
+    history.recordVisit(url: "https://b.com", title: "B")
+    history.recordVisit(url: "https://a.com", title: "A")
+    let page = try #require(history.mostRecent(limit: 10).first)
+
+    history.delete(id: page.id)
+
+    #expect(history.mostRecent(limit: 10).map(\.url) == ["https://b.com"])
+  }
+
   @Test("delete removes single entry")
   func deleteSingle() {
     let history = BrowsingHistory(inMemory: true)
