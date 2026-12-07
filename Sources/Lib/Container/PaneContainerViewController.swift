@@ -1366,14 +1366,17 @@ public final class PaneContainerViewController: NSViewController {
     DispatchQueue.main.asyncAfter(deadline: .now() + Self.hoverFocusDelay, execute: work)
   }
 
-  /// Whether `editor` is the field editor of the focused pane's URL bar
-  /// on a pane that auto-focuses it, with nothing typed into it yet —
-  /// the one text responder that is there because focus arrived rather
-  /// than because the user aimed at it.
-  func isAutoFocusedURLField(_ editor: NSText) -> Bool {
-    guard let pane = focusedPane, pane.isBlankBrowser || pane.startView != nil,
-      editor.isDescendant(of: pane.containerView)
-    else { return false }
+  /// Whether `editor` is the field editor of the field the focused pane
+  /// puts into edit on every focus — a blank or start pane's URL bar, a
+  /// list page's search field — with nothing typed into it yet: the one
+  /// text responder that is there because focus arrived rather than
+  /// because the user aimed at it.
+  func isAutoFocusedField(_ editor: NSText) -> Bool {
+    guard let pane = focusedPane, editor.isDescendant(of: pane.containerView) else { return false }
+    if let page = pane.listView {
+      return editor.isDescendant(of: page.searchField) && editor.string.isEmpty
+    }
+    guard pane.isBlankBrowser || pane.startView != nil else { return false }
     // Still showing exactly what the pane pushed in. Once a character
     // lands the field is being typed in like any other, and a pointer
     // coming to rest must not take the half-entered URL with it.
@@ -1392,10 +1395,11 @@ public final class PaneContainerViewController: NSViewController {
     // the user is typing in — the same responder the type-to-reveal
     // monitor steps aside for. One exception, or hover would jam on the
     // pane it just focused: `setFocus` puts a blank or start pane's URL
-    // field into edit on every focus change, including the one hover
-    // made, so that field is the one nobody reached for. A worklane
-    // rename is not it, hence the descendant test.
-    if let editor = window.firstResponder as? NSText, !isAutoFocusedURLField(editor) { return }
+    // field, or a list page's search field, into edit on every focus
+    // change, including the one hover made, so that field is the one
+    // nobody reached for. A worklane rename is not it, hence the
+    // descendant test.
+    if let editor = window.firstResponder as? NSText, !isAutoFocusedField(editor) { return }
     let pointInWindow = window.convertPoint(fromScreen: NSEvent.mouseLocation)
     // Nothing under the pointer but chrome — a gap, the sidebar, the
     // find bar — is not a request to focus anything.

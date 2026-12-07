@@ -27,8 +27,8 @@ final class BookmarkNode: NSObject {
 /// palette Toggle Bookmark and folder ops on this view show live
 /// without a manual reload.
 ///
-/// Transparent background the page paints behind, bookmark rows
-/// (40pt) and folder rows (28pt), and a right-click action menu.
+/// Folders hold their bookmarks in a tree; a search lists the matching
+/// bookmarks flat. Row actions live in a right-click menu.
 @MainActor
 final class BookmarksListView: NSView {
   /// Pasteboard type carried while dragging a bookmark row inside
@@ -50,8 +50,16 @@ final class BookmarksListView: NSView {
   private let bookmarks: Bookmarks
   private var listenerToken: BookmarksListenerToken?
   private let scrollView = NSScrollView()
-  private let outlineView = FocusReportingOutlineView()
-  private let emptyLabel = NSTextField(labelWithString: "No bookmarks yet")
+  let outlineView = FocusReportingOutlineView()
+  private let emptyView = ListPageEmptyView()
+
+  /// Words the listed bookmarks must contain, in the URL or the title.
+  /// While set, the tree gives way to a flat list of matches.
+  var query = "" {
+    didSet { if query != oldValue { reload() } }
+  }
+
+  private var isSearching: Bool { !query.allSatisfy(\.isWhitespace) }
 
   /// Fired when the list takes keyboard focus, a click on a row
   /// included, so the host can focus the pane.
@@ -59,8 +67,6 @@ final class BookmarksListView: NSView {
     get { outlineView.onFocus }
     set { outlineView.onFocus = newValue }
   }
-
-  var keyboardFocusTarget: NSView { outlineView }
 
   /// Item objects keyed by id so reloads can reuse the instances that
   /// the outline view already knows about. Without reuse, the
@@ -71,6 +77,10 @@ final class BookmarksListView: NSView {
   private var rootChildren: [BookmarkNode] = []
   /// Children of every folder, keyed by folder id.
   private var childrenByParentId: [Int64: [BookmarkNode]] = [:]
+  /// The folders open when a search began, to open again when it ends:
+  /// the flat results leave them out of the outline, which forgets
+  /// their expansion.
+  private var expandedBeforeSearch: Set<Int64>?
 
   nonisolated(unsafe) private var faviconObserver: NSObjectProtocol?
 
@@ -128,11 +138,11 @@ final class BookmarksListView: NSView {
     outlineView.headerView = nil
     outlineView.backgroundColor = .clear
     outlineView.rowSizeStyle = .custom
-    outlineView.intercellSpacing = NSSize(width: 0, height: 1)
+    outlineView.intercellSpacing = .zero
     outlineView.selectionHighlightStyle = .regular
     outlineView.allowsMultipleSelection = false
     outlineView.style = .plain
-    outlineView.indentationPerLevel = 12
+    outlineView.indentationPerLevel = 16
     outlineView.indentationMarkerFollowsCell = true
     outlineView.target = self
     outlineView.action = #selector(handleClick)
@@ -151,21 +161,17 @@ final class BookmarksListView: NSView {
     scrollView.drawsBackground = false
     scrollView.translatesAutoresizingMaskIntoConstraints = false
     addSubview(scrollView)
-
-    emptyLabel.font = .systemFont(ofSize: 12)
-    emptyLabel.textColor = .secondaryLabelColor
-    emptyLabel.drawsBackground = false
-    emptyLabel.isHidden = true
-    emptyLabel.translatesAutoresizingMaskIntoConstraints = false
-    addSubview(emptyLabel)
+    addSubview(emptyView)
 
     NSLayoutConstraint.activate([
       scrollView.topAnchor.constraint(equalTo: topAnchor),
       scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
       scrollView.trailingAnchor.constraint(equalTo: trailingAnchor),
       scrollView.bottomAnchor.constraint(equalTo: bottomAnchor),
-      emptyLabel.centerXAnchor.constraint(equalTo: centerXAnchor),
-      emptyLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+      emptyView.topAnchor.constraint(equalTo: topAnchor),
+      emptyView.leadingAnchor.constraint(equalTo: leadingAnchor),
+      emptyView.trailingAnchor.constraint(equalTo: trailingAnchor),
+      emptyView.bottomAnchor.constraint(equalTo: bottomAnchor),
     ])
   }
 
@@ -174,6 +180,10 @@ final class BookmarksListView: NSView {
     // source can answer `numberOfChildrenOfItem` / `child:ofItem:`
     // from in-memory dictionaries instead of re-querying SQLite for
     // every node.
+    if isSearching, expandedBeforeSearch == nil {
+      expandedBeforeSearch = Set(
+        nodesById.values.filter { outlineView.isItemExpanded($0) }.map(\.entry.id))
+    }
     let allEntries = bookmarks.all()
     var newNodes: [Int64: BookmarkNode] = [:]
     // Reuse the existing node instance when an id survives a reload.
@@ -209,8 +219,35 @@ final class BookmarksListView: NSView {
       bucket.sorted { $0.entry.sortOrder < $1.entry.sortOrder }
     }
 
+    if isSearching {
+      // Most recently added first, as `all()` returns them.
+      rootChildren = allEntries.filter { entry in
+        guard let url = entry.url else { return false }
+        return listPageMatches(query, in: entry.title + "\n" + url)
+      }.compactMap { newNodes[$0.id] }
+    }
+
     outlineView.reloadData()
-    emptyLabel.isHidden = !rootChildren.isEmpty
+    if !isSearching, let expanded = expandedBeforeSearch {
+      expandedBeforeSearch = nil
+      expand(rootChildren, in: expanded)
+    }
+    let symbol = PaneAddress.ListPage.bookmarks.symbolName
+    if !rootChildren.isEmpty {
+      emptyView.show(nil, symbol: symbol)
+    } else if isSearching {
+      emptyView.show("No bookmarks match “\(query)”", symbol: "magnifyingglass")
+    } else {
+      emptyView.show("Pages you bookmark show up here", symbol: symbol)
+    }
+  }
+
+  /// Parents before their children, which only open inside an open one.
+  private func expand(_ nodes: [BookmarkNode], in ids: Set<Int64>) {
+    for node in nodes where ids.contains(node.entry.id) {
+      outlineView.expandItem(node)
+      expand(childrenByParentId[node.entry.id] ?? [], in: ids)
+    }
   }
 
   /// Right-click context menu on the outline view. Populated on
@@ -219,11 +256,8 @@ final class BookmarksListView: NSView {
   /// new-folder-here / rename / delete; clicks in empty area get
   /// `New Folder` at the root.
   ///
-  /// All row actions live in this menu — there is no trailing
-  /// ellipsis button in the cells. Consolidating here matches the
-  /// macOS convention used by Finder and Safari's bookmark sidebar,
-  /// and frees the cell's trailing edge so a future per-row
-  /// affordance (drag handle, badge) has somewhere to land.
+  /// All row actions live in this menu, as in Finder and Safari's
+  /// bookmarks, leaving the row's trailing edge to a folder's count.
   private func installContextMenu() {
     let menu = NSMenu()
     menu.delegate = self
@@ -317,7 +351,9 @@ extension BookmarksListView: NSOutlineViewDataSource {
   func outlineView(
     _: NSOutlineView, pasteboardWriterForItem item: Any
   ) -> NSPasteboardWriting? {
-    guard let node = item as? BookmarkNode else { return nil }
+    // A search lists matches flat, out of their folders and order, so
+    // a drop there has no place in the tree to mean.
+    guard !isSearching, let node = item as? BookmarkNode else { return nil }
     let pb = NSPasteboardItem()
     pb.setString(String(node.id), forType: Self.dragPasteboardType)
     return pb
@@ -451,33 +487,24 @@ extension BookmarksListView: NSOutlineViewDelegate {
     _ outlineView: NSOutlineView, viewFor _: NSTableColumn?, item: Any
   ) -> NSView? {
     guard let node = item as? BookmarkNode else { return nil }
-    if node.entry.isFolder {
-      let id = NSUserInterfaceItemIdentifier("BookmarksListFolderCell")
-      let cell =
-        outlineView.makeView(withIdentifier: id, owner: self)
-        as? BookmarksListFolderCellView
-        ?? BookmarksListFolderCellView(identifier: id)
-      cell.configure(with: node.entry)
-      return cell
-    }
     let id = NSUserInterfaceItemIdentifier("BookmarksListCell")
     let cell =
       outlineView.makeView(withIdentifier: id, owner: self)
-      as? BookmarksListBookmarkCellView
-      ?? BookmarksListBookmarkCellView(identifier: id)
-    cell.configure(with: node.entry)
+      as? BookmarksListCellView ?? BookmarksListCellView(identifier: id)
+    if node.entry.isFolder {
+      cell.configure(folder: node.entry, count: childrenByParentId[node.id]?.count ?? 0)
+    } else {
+      cell.configure(bookmark: node.entry)
+    }
     return cell
   }
 
   func outlineView(_: NSOutlineView, rowViewForItem _: Any) -> NSTableRowView? {
-    SidebarListRowView()
+    ListPageRowView()
   }
 
-  func outlineView(_: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
-    guard let node = item as? BookmarkNode else { return BookmarksListBookmarkCellView.height }
-    return node.entry.isFolder
-      ? BookmarksListFolderCellView.height
-      : BookmarksListBookmarkCellView.height
+  func outlineView(_: NSOutlineView, heightOfRowByItem _: Any) -> CGFloat {
+    ListPageStyle.rowHeight
   }
 }
 
@@ -861,144 +888,39 @@ extension BookmarksListView {
   }
 }
 
-// MARK: - Bookmark cell
+// MARK: - Cell
 
-/// Compact two-line cell for a leaf bookmark: title on top (label
-/// color) and host on the bottom (secondary). Transparent
-/// background so the page surface shows through the row. Per-row actions live on the parent view's context menu.
-private final class BookmarksListBookmarkCellView: SidebarListCellView {
-  static let height: CGFloat = 40
-  static let iconSize: CGFloat = 16
-
-  private let iconView = NSImageView()
-  private let titleLabel = NSTextField(labelWithString: "")
-  private let hostLabel = NSTextField(labelWithString: "")
-
-  init(identifier: NSUserInterfaceItemIdentifier) {
-    super.init(frame: .zero)
-    self.identifier = identifier
-    setup()
-  }
-
-  @available(*, unavailable)
-  required init?(coder _: NSCoder) { fatalError() }
-
-  private func setup() {
-    iconView.imageScaling = .scaleProportionallyUpOrDown
-    iconView.imageFrameStyle = .none
-    iconView.translatesAutoresizingMaskIntoConstraints = false
-
-    titleLabel.font = .systemFont(ofSize: 12, weight: .medium)
-    titleLabel.textColor = .labelColor
-    titleLabel.lineBreakMode = .byTruncatingTail
-    titleLabel.drawsBackground = false
-    titleLabel.translatesAutoresizingMaskIntoConstraints = false
-
-    hostLabel.font = .systemFont(ofSize: 10)
-    hostLabel.textColor = .secondaryLabelColor
-    hostLabel.lineBreakMode = .byTruncatingTail
-    hostLabel.drawsBackground = false
-    hostLabel.translatesAutoresizingMaskIntoConstraints = false
-
-    addSubview(iconView)
-    addSubview(titleLabel)
-    addSubview(hostLabel)
-
-    NSLayoutConstraint.activate([
-      iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-      iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
-      iconView.widthAnchor.constraint(equalToConstant: Self.iconSize),
-      iconView.heightAnchor.constraint(equalToConstant: Self.iconSize),
-
-      titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: 4),
-      titleLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 8),
-      titleLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-
-      hostLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 1),
-      hostLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
-      hostLabel.trailingAnchor.constraint(equalTo: titleLabel.trailingAnchor),
-    ])
-  }
-
-  func configure(with entry: Bookmarks.Entry) {
-    // Folder rows have a nil url and never reach this cell (the
-    // delegate routes them to the folder cell), but unwrap
-    // defensively so a future regression renders an empty
-    // placeholder rather than crashing.
+/// Bookmark row (favicon, title, host) or folder row (folder symbol,
+/// title, how many entries it holds). The outline view draws the
+/// disclosure triangle, and row actions live on the context menu.
+private final class BookmarksListCellView: ListPageItemCellView {
+  func configure(bookmark entry: Bookmarks.Entry) {
     let url = entry.url ?? ""
     titleLabel.stringValue = entry.title.isEmpty ? url : entry.title
-    let host = URL(string: url)?.host(percentEncoded: false)
+    titleLabel.font = ListPageStyle.titleFont
     // Fall back to the full URL if the host can't be parsed — rare
     // but possible for entries stored with an atypical scheme.
-    hostLabel.stringValue = host ?? url
-    if let host, !host.isEmpty, let image = FaviconCache.shared.image(for: host) {
-      iconView.image = image
-    } else {
-      iconView.image = NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
-    }
-    // Tooltips surface the full text when the row truncates
-    // either label.
-    titleLabel.toolTip =
-      entry.title.isEmpty
-      ? nil
-      : "\(entry.title)\n\(url)"
-    hostLabel.toolTip = url
-  }
-}
-
-// MARK: - Folder cell
-
-/// Single-line cell for a folder row: folder icon + title. The
-/// outline view draws its own disclosure triangle on the leading
-/// edge, and per-folder actions live on the parent view's context
-/// menu.
-private final class BookmarksListFolderCellView: SidebarListCellView {
-  static let height: CGFloat = 28
-  static let iconSize: CGFloat = 14
-
-  private let iconView = NSImageView()
-  private let titleLabel = NSTextField(labelWithString: "")
-
-  init(identifier: NSUserInterfaceItemIdentifier) {
-    super.init(frame: .zero)
-    self.identifier = identifier
-    setup()
+    let host = URL(string: url)?.host(percentEncoded: false)
+    detailLabel.stringValue = host ?? url
+    captionLabel.stringValue = ""
+    iconView.contentTintColor = nil
+    iconView.image =
+      host.flatMap { $0.isEmpty ? nil : FaviconCache.shared.image(for: $0) }
+      ?? NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
+    titleLabel.toolTip = entry.title.isEmpty ? nil : "\(entry.title)\n\(url)"
+    detailLabel.toolTip = url
+    needsLayout = true
   }
 
-  @available(*, unavailable)
-  required init?(coder _: NSCoder) { fatalError() }
-
-  private func setup() {
-    iconView.imageScaling = .scaleProportionallyUpOrDown
-    iconView.imageFrameStyle = .none
-    iconView.contentTintColor = .secondaryLabelColor
-    iconView.image = NSImage(
-      systemSymbolName: "folder", accessibilityDescription: "Folder")
-    iconView.translatesAutoresizingMaskIntoConstraints = false
-
-    titleLabel.font = .systemFont(ofSize: 12, weight: .medium)
-    titleLabel.textColor = .labelColor
-    titleLabel.lineBreakMode = .byTruncatingTail
-    titleLabel.drawsBackground = false
-    titleLabel.translatesAutoresizingMaskIntoConstraints = false
-
-    addSubview(iconView)
-    addSubview(titleLabel)
-
-    NSLayoutConstraint.activate([
-      iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
-      iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
-      iconView.widthAnchor.constraint(equalToConstant: Self.iconSize),
-      iconView.heightAnchor.constraint(equalToConstant: Self.iconSize),
-
-      titleLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 6),
-      titleLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-      titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
-    ])
-  }
-
-  func configure(with entry: Bookmarks.Entry) {
+  func configure(folder entry: Bookmarks.Entry, count: Int) {
     titleLabel.stringValue = entry.title.isEmpty ? "Untitled folder" : entry.title
+    titleLabel.font = .systemFont(ofSize: 13, weight: .medium)
+    detailLabel.stringValue = ""
+    captionLabel.stringValue = String(count)
+    iconView.contentTintColor = .secondaryLabelColor
+    iconView.image = NSImage(systemSymbolName: "folder", accessibilityDescription: "Folder")
     titleLabel.toolTip = entry.title.isEmpty ? nil : entry.title
+    detailLabel.toolTip = nil
+    needsLayout = true
   }
 }

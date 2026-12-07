@@ -10,6 +10,12 @@ extension PaneContainerViewController {
   /// the shared callback set to the new target so ⌘G / ⌘⇧G always
   /// refer to the pane whose bar is currently revealed.
   public func openFindBar() {
+    // A list page searches with the field at its top rather than a bar.
+    if let field = focusedPane?.listView?.searchField {
+      view.window?.makeFirstResponder(field)
+      field.selectText(nil)
+      return
+    }
     guard let pane = focusedPane, let helper = pane.findHelper else { return }
     // The bar anchors to the pane, so a focused pane sitting outside the
     // viewport (horizontal scrolling is free — focus doesn't follow it)

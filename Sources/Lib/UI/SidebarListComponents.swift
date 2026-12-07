@@ -1,8 +1,7 @@
 import AppKit
 
-/// Shared components for the sidebar's list-based modes (bookmarks,
-/// history, downloads). The sidebar is mouse-only; keyboard navigation
-/// is intentionally absent. Shared infrastructure:
+/// Hover-driven list rows shared by the extensions sidebar and the
+/// history, bookmarks and downloads pages:
 /// - hover-to-select row highlighting with non-emphasized selection
 ///   color so the list's focus state never flashes blue when
 ///   first-responder moves between the sidebar and the pane stack
@@ -15,7 +14,7 @@ import AppKit
 /// non-key gray selection color so the sidebar's focus state doesn't
 /// flash blue when the list steals first-responder momentarily.
 @MainActor
-final class SidebarListRowView: NSTableRowView {
+class SidebarListRowView: NSTableRowView {
   private var trackingArea: NSTrackingArea?
 
   override var isEmphasized: Bool {

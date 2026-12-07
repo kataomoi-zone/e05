@@ -789,12 +789,13 @@ final class SidebarViewController: NSViewController {
     // NSTextView-based field editor; both inherit from NSText.
     //
     // One exception, the same one pane hover-focus makes: focusing a
-    // blank or start pane puts its URL field into edit by itself, so that
-    // field is the one nobody reached for. Counting it as typing meant
-    // simply focusing a start pane switched the edge hover off, with the
-    // sidebar then unreachable by pointer until focus moved elsewhere.
+    // blank or start pane puts its URL field into edit by itself, and a
+    // list page its search field, so that field is the one nobody
+    // reached for. Counting it as typing meant simply focusing a start
+    // pane switched the edge hover off, with the sidebar then
+    // unreachable by pointer until focus moved elsewhere.
     if let responder = view.window?.firstResponder as? NSText,
-      !container.isAutoFocusedURLField(responder)
+      !container.isAutoFocusedField(responder)
     {
       return false
     }
@@ -812,7 +813,7 @@ final class SidebarViewController: NSViewController {
     let modalActive = NSApp.modalWindow != nil
     let responder = view.window?.firstResponder
     let textResponder =
-      (responder as? NSText).map { container?.isAutoFocusedURLField($0) == false } ?? false
+      (responder as? NSText).map { container?.isAutoFocusedField($0) == false } ?? false
     let responderType = responder.map { String(describing: type(of: $0)) } ?? "nil"
     return
       "container=\(hasContainer) palette=\(paletteVisible) animWS=\(animatingWS) animSB=\(animatingSB) modal=\(modalActive) textFR=\(textResponder) responder=\(responderType)"

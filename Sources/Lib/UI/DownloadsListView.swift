@@ -1,30 +1,22 @@
 import AppKit
+import UniformTypeIdentifiers
 
 /// Downloads list on the `e05://downloads` page. Follows the shared
 /// `DownloadsManager` while on screen, so new transfers, pause /
 /// resume / cancel and removals show live without a manual reload.
 ///
-/// Rows as in `HistoryListView`, with downloads-specific extensions:
-/// - the status line carries percent + byte counts for in-flight rows
-/// - a 2pt accent-coloured overlay hugs the cell's bottom edge for
-///   `.downloading` / `.paused` rows with known total bytes, giving a
-///   low-noise progress indicator that doesn't push row height up
-/// - the trailing slot surfaces state-dependent actions directly
-///   (no ellipsis menu): active rows expose pause/resume + copy URL
-///   + cancel, completed rows expose reveal + copy URL + remove,
-///   terminal-failure rows expose copy URL + remove. Keeping the
-///   primary transport controls (pause, resume, cancel) as single
-///   clicks matches the user's expectation that mid-transfer decisions
-///   are quick; Copy URL is promoted to a first-class button so it
-///   stays one click too even though it's less frequent.
+/// Each row shows the file's icon beside its name and a status line,
+/// with a progress bar before the status while a transfer of known
+/// size runs.
 ///
-/// Layout stability for hover-reveal: the trailing stack uses
-/// `detachesHiddenViews = false`, so toggling individual button
-/// `isHidden` on hover doesn't reflow the title label. Without that
-/// flag, the stack's reflow momentarily moves the button out from
-/// under the cursor, causing its `mouseExited` to fire and hide the
-/// button immediately after it appeared — a flicker that's especially
-/// noticeable when aiming at the tiny 18×18 hit zone.
+/// The trailing slot surfaces state-dependent actions directly
+/// (no ellipsis menu): active rows expose pause/resume + copy URL
+/// + cancel, completed rows expose reveal + copy URL + remove,
+/// terminal-failure rows expose copy URL + remove. Keeping the
+/// primary transport controls (pause, resume, cancel) as single
+/// clicks matches the user's expectation that mid-transfer decisions
+/// are quick; Copy URL is promoted to a first-class button so it
+/// stays one click too even though it's less frequent.
 @MainActor
 final class DownloadsListView: NSView {
   /// Fired when cancel is requested on an in-flight download.
@@ -51,9 +43,15 @@ final class DownloadsListView: NSView {
   private let manager: DownloadsManager
   private var listenerToken: DownloadsListenerToken?
   private let scrollView = NSScrollView()
-  private let tableView = FocusReportingTableView()
-  private let emptyLabel = NSTextField(labelWithString: "No downloads")
+  let tableView = FocusReportingTableView()
+  private let emptyView = ListPageEmptyView()
   private var rows: [Download] = []
+
+  /// Words the listed downloads must contain, in the file name or the
+  /// URL.
+  var query = "" {
+    didSet { if query != oldValue { reload() } }
+  }
   nonisolated(unsafe) private var scrollObserver: NSObjectProtocol?
 
   /// Fired when the list takes keyboard focus, a click on a row
@@ -62,8 +60,6 @@ final class DownloadsListView: NSView {
     get { tableView.onFocus }
     set { tableView.onFocus = newValue }
   }
-
-  var keyboardFocusTarget: NSView { tableView }
 
   init(manager: DownloadsManager) {
     self.manager = manager
@@ -106,7 +102,7 @@ final class DownloadsListView: NSView {
     tableView.headerView = nil
     tableView.backgroundColor = .clear
     tableView.rowHeight = DownloadsListCellView.height
-    tableView.intercellSpacing = NSSize(width: 0, height: 1)
+    tableView.intercellSpacing = .zero
     tableView.selectionHighlightStyle = .regular
     tableView.allowsMultipleSelection = false
     tableView.style = .plain
@@ -120,45 +116,42 @@ final class DownloadsListView: NSView {
     scrollView.translatesAutoresizingMaskIntoConstraints = false
     addSubview(scrollView)
 
-    // Mirrors the history list: `.inVisibleRect`
-    // tracking doesn't deliver `mouseExited` under a stationary
-    // cursor when a hovered row slides out from under it. Force-hide
-    // every cell's trailing buttons whenever the clip view's bounds
-    // shift (trackpad inertia and wheel scroll both fire this).
+    // As in the history list: `.inVisibleRect` tracking doesn't
+    // deliver `mouseExited` under a stationary cursor when a hovered
+    // row slides out from under it, so a scroll drops the highlight,
+    // and with it the row's buttons.
     scrollView.contentView.postsBoundsChangedNotifications = true
     scrollObserver = NotificationCenter.default.addObserver(
       forName: NSView.boundsDidChangeNotification,
       object: scrollView.contentView,
       queue: .main
     ) { [weak self] _ in
-      MainActor.assumeIsolated { self?.hideAllActionButtons() }
+      MainActor.assumeIsolated { self?.tableView.deselectAll(nil) }
     }
 
-    emptyLabel.font = .systemFont(ofSize: 12)
-    emptyLabel.textColor = .secondaryLabelColor
-    emptyLabel.drawsBackground = false
-    emptyLabel.isHidden = true
-    emptyLabel.translatesAutoresizingMaskIntoConstraints = false
-    addSubview(emptyLabel)
+    addSubview(emptyView)
 
     NSLayoutConstraint.activate([
       scrollView.topAnchor.constraint(equalTo: topAnchor),
       scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
       scrollView.trailingAnchor.constraint(equalTo: trailingAnchor),
       scrollView.bottomAnchor.constraint(equalTo: bottomAnchor),
-      emptyLabel.centerXAnchor.constraint(equalTo: centerXAnchor),
-      emptyLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+      emptyView.topAnchor.constraint(equalTo: topAnchor),
+      emptyView.leadingAnchor.constraint(equalTo: leadingAnchor),
+      emptyView.trailingAnchor.constraint(equalTo: trailingAnchor),
+      emptyView.bottomAnchor.constraint(equalTo: bottomAnchor),
     ])
   }
 
   private func reload() {
-    let newRows = manager.all()
+    let all = manager.all()
+    let newRows = all.filter { listPageMatches(query, in: $0.filename + "\n" + $0.url) }
     // Fast path: the manager fires listeners for *every* progress
     // tick, not just membership changes. If the row identity list
     // is unchanged we skip `reloadData` (which would re-run
-    // `viewFor` and `updateTrackingAreas` on every visible cell,
-    // flapping `isHovered` and making the hover-revealed buttons
-    // blink faster than they can be clicked) and push updates
+    // `viewFor` on every visible cell, re-adding the row views and
+    // making the hover-revealed buttons blink faster than they can be
+    // clicked) and push updates
     // directly into the existing cells. Each cell's own
     // `configure` already skips button rebuilds when its (id,
     // state) hasn't changed, so the whole progress-tick path only
@@ -175,7 +168,14 @@ final class DownloadsListView: NSView {
     // count and miss the newly inserted row, leaving fresh
     // downloads invisible until the next listener fire.
     rows = newRows
-    emptyLabel.isHidden = !newRows.isEmpty
+    let symbol = PaneAddress.ListPage.downloads.symbolName
+    if !newRows.isEmpty {
+      emptyView.show(nil, symbol: symbol)
+    } else if all.isEmpty {
+      emptyView.show("Files you download show up here", symbol: symbol)
+    } else {
+      emptyView.show("No downloads match “\(query)”", symbol: "magnifyingglass")
+    }
 
     guard identitiesMatch else {
       tableView.reloadData()
@@ -187,14 +187,6 @@ final class DownloadsListView: NSView {
           atColumn: 0, row: index, makeIfNecessary: false
         ) as? DownloadsListCellView
       cell?.configure(with: entry)
-    }
-  }
-
-  private func hideAllActionButtons() {
-    tableView.enumerateAvailableRowViews { _, row in
-      (self.tableView.view(
-        atColumn: 0, row: row, makeIfNecessary: false
-      ) as? SidebarListCellView)?.forceHideHoverActions()
     }
   }
 
@@ -245,14 +237,14 @@ extension DownloadsListView: NSTableViewDelegate {
   }
 
   func tableView(_: NSTableView, rowViewForRow _: Int) -> NSTableRowView? {
-    SidebarListRowView()
+    ListPageRowView()
   }
 }
 
 // MARK: - Cell view
 
-private final class DownloadsListCellView: SidebarListCellView {
-  static let height: CGFloat = 40
+private final class DownloadsListCellView: ListPageHoverCellView {
+  static let height: CGFloat = 48
 
   private static let byteFormatter: ByteCountFormatter = {
     let f = ByteCountFormatter()
@@ -273,23 +265,22 @@ private final class DownloadsListCellView: SidebarListCellView {
   var onShowInFinder: ((String) -> Void)?
   var onCopyURL: ((Int64) -> Void)?
 
-  private let titleLabel = NSTextField(labelWithString: "")
-  private let subtitleLabel = NSTextField(labelWithString: "")
+  private let iconView = NSImageView()
+  private let titleLabel = ListPageStyle.label(font: ListPageStyle.titleFont, color: .labelColor)
+  private let subtitleLabel = ListPageStyle.label(
+    font: .systemFont(ofSize: 11.5), color: .secondaryLabelColor)
+  private let progressBar = NSProgressIndicator()
   private let actionsStack = NSStackView()
-  private let progressOverlay = NSView()
-  private var progressOverlayWidth: NSLayoutConstraint?
 
-  private var lastFraction: Double = 0
   private var lastState: DownloadState?
   private var lastConfiguredID: Int64?
-  private var progressIsVisible: Bool = false
+  private var lastFilename: String?
   private var currentID: Int64 = 0
   private var currentDestination: String = ""
 
   init(identifier: NSUserInterfaceItemIdentifier) {
     super.init(frame: .zero)
     self.identifier = identifier
-    wantsLayer = true
     setup()
   }
 
@@ -297,88 +288,57 @@ private final class DownloadsListCellView: SidebarListCellView {
   required init?(coder _: NSCoder) { fatalError() }
 
   private func setup() {
-    titleLabel.font = .systemFont(ofSize: 12, weight: .medium)
-    titleLabel.textColor = .labelColor
-    titleLabel.lineBreakMode = .byTruncatingTail
-    titleLabel.drawsBackground = false
-    titleLabel.translatesAutoresizingMaskIntoConstraints = false
-    addSubview(titleLabel)
+    iconView.imageScaling = .scaleProportionallyUpOrDown
+    iconView.translatesAutoresizingMaskIntoConstraints = false
 
-    subtitleLabel.font = .systemFont(ofSize: 10)
-    subtitleLabel.textColor = .secondaryLabelColor
-    subtitleLabel.lineBreakMode = .byTruncatingTail
-    subtitleLabel.drawsBackground = false
-    subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
-    addSubview(subtitleLabel)
+    progressBar.style = .bar
+    progressBar.controlSize = .small
+    progressBar.isIndeterminate = false
+    progressBar.minValue = 0
+    progressBar.maxValue = 1
+    progressBar.translatesAutoresizingMaskIntoConstraints = false
+    progressBar.widthAnchor.constraint(equalToConstant: 96).isActive = true
+
+    let statusRow = NSStackView(views: [progressBar, subtitleLabel])
+    statusRow.orientation = .horizontal
+    statusRow.spacing = 8
+    statusRow.translatesAutoresizingMaskIntoConstraints = false
+    subtitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    titleLabel.lineBreakMode = .byTruncatingMiddle
+    titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
     actionsStack.orientation = .horizontal
     actionsStack.spacing = 4
-    // Keep hidden arranged subviews in layout so toggling
-    // individual button visibility on hover doesn't reflow the
-    // title. Reflow would move the button out from under the
-    // cursor and its mouseExited would fire the moment it
-    // appeared — hover-reveal becomes un-clickable without this.
+    // Keep hidden buttons in layout, so revealing them on hover
+    // doesn't move the title.
     actionsStack.detachesHiddenViews = false
     actionsStack.translatesAutoresizingMaskIntoConstraints = false
-    addSubview(actionsStack)
 
-    progressOverlay.wantsLayer = true
-    progressOverlay.layer?.backgroundColor =
-      NSColor.controlAccentColor
-      .withAlphaComponent(0.7).cgColor(under: effectiveAppearance)
-    progressOverlay.layer?.cornerRadius = 1
-    progressOverlay.translatesAutoresizingMaskIntoConstraints = false
-    progressOverlay.isHidden = true
-    addSubview(progressOverlay)
-
-    let overlayWidth = progressOverlay.widthAnchor.constraint(equalToConstant: 0)
-    progressOverlayWidth = overlayWidth
+    for view in [iconView, titleLabel, statusRow, actionsStack] { addSubview(view) }
 
     NSLayoutConstraint.activate([
-      titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: 4),
-      titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-      // `lessThanOrEqualTo` so the stack settles at its intrinsic
-      // width (3 buttons × 18pt + spacing) anchored flush to the
-      // trailing edge. With `equalTo` the stack would stretch to
-      // fill the remaining horizontal space and the buttons would
-      // gravitate to its leading edge, leaving dead space before
-      // the row's right margin.
-      titleLabel.trailingAnchor.constraint(
-        lessThanOrEqualTo: actionsStack.leadingAnchor, constant: -6
-      ),
+      iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
+      iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
+      iconView.widthAnchor.constraint(equalToConstant: 32),
+      iconView.heightAnchor.constraint(equalToConstant: 32),
 
-      subtitleLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 1),
-      subtitleLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
-      subtitleLabel.trailingAnchor.constraint(equalTo: titleLabel.trailingAnchor),
+      titleLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 10),
+      titleLabel.bottomAnchor.constraint(equalTo: centerYAnchor, constant: 0),
+      titleLabel.trailingAnchor.constraint(
+        lessThanOrEqualTo: actionsStack.leadingAnchor, constant: -8),
+
+      statusRow.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
+      statusRow.topAnchor.constraint(equalTo: centerYAnchor, constant: 2),
+      statusRow.trailingAnchor.constraint(
+        lessThanOrEqualTo: actionsStack.leadingAnchor, constant: -8),
 
       actionsStack.centerYAnchor.constraint(equalTo: centerYAnchor),
       actionsStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
-
-      progressOverlay.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
-      progressOverlay.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
-      progressOverlay.heightAnchor.constraint(equalToConstant: 2),
-      overlayWidth,
     ])
   }
 
-  override func layout() {
-    super.layout()
-    refreshProgressWidth()
-  }
-
-  private func refreshProgressWidth() {
-    guard progressIsVisible else { return }
-    let available = titleLabel.frame.width
-    let target = max(0, available * CGFloat(lastFraction))
-    if let constraint = progressOverlayWidth,
-      abs(constraint.constant - target) > 0.5
-    {
-      constraint.constant = target
-    }
-  }
-
-  override func setHoverActionsHidden(_ hidden: Bool) {
-    for view in actionsStack.arrangedSubviews { view.isHidden = hidden }
+  override func highlightChanged() {
+    for view in actionsStack.arrangedSubviews { view.isHidden = !isHighlighted }
   }
 
   func configure(with entry: Download) {
@@ -401,23 +361,18 @@ private final class DownloadsListCellView: SidebarListCellView {
     // the on-disk destination (if we have one) — otherwise the URL.
     subtitleLabel.toolTip = entry.destination.isEmpty ? entry.url : entry.destination
 
-    let fraction: Double
-    if entry.totalBytes > 0 {
-      fraction = min(max(Double(entry.bytesWritten) / Double(entry.totalBytes), 0), 1)
-    } else {
-      fraction = 0
-    }
-    lastFraction = fraction
-
     // Progress is only meaningful when we know the total. A
     // `.downloading` row with `totalBytes == 0` reads as a
     // chunked / streaming transfer — the subtitle carries the
-    // running byte count; the overlay stays hidden.
+    // running byte count; the bar stays hidden.
     let showProgress =
       (entry.state == .downloading || entry.state == .paused)
       && entry.totalBytes > 0
-    progressIsVisible = showProgress
-    progressOverlay.isHidden = !showProgress
+    progressBar.isHidden = !showProgress
+    if showProgress {
+      progressBar.doubleValue = min(
+        max(Double(entry.bytesWritten) / Double(entry.totalBytes), 0), 1)
+    }
 
     // Only rebuild the trailing button stack when the identity or
     // state actually changed. Progress ticks on a `.downloading`
@@ -435,7 +390,21 @@ private final class DownloadsListCellView: SidebarListCellView {
       lastState = entry.state
       lastConfiguredID = entry.id
     }
-    needsLayout = true
+    // The filename arrives after the row, once a save location is set.
+    if stateChanged || idChanged || lastFilename != entry.filename {
+      iconView.image = Self.icon(for: entry)
+      lastFilename = entry.filename
+    }
+  }
+
+  /// The file's own icon once it is on disk (an app shows its icon),
+  /// its type's icon before then.
+  private static func icon(for entry: Download) -> NSImage {
+    if entry.state == .completed, FileManager.default.fileExists(atPath: entry.destination) {
+      return NSWorkspace.shared.icon(forFile: entry.destination)
+    }
+    let ext = (entry.filename as NSString).pathExtension
+    return NSWorkspace.shared.icon(for: UTType(filenameExtension: ext) ?? .data)
   }
 
   private func rebuildActionButtons(for state: DownloadState) {
@@ -502,7 +471,7 @@ private final class DownloadsListCellView: SidebarListCellView {
     // under the cursor (e.g. a state transition reload triggered
     // from a WebKit progress tick) don't flicker the buttons off
     // until the next mouse move.
-    for view in actionsStack.arrangedSubviews { view.isHidden = !isHovered }
+    for view in actionsStack.arrangedSubviews { view.isHidden = !isHighlighted }
   }
 
   private func makeButton(symbol: String, tooltip: String, action: Selector) -> HoverIconButton {

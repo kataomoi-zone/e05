@@ -1,6 +1,45 @@
+import AppKit
 import Testing
 
 @testable import E05Lib
+
+@Suite("ListPaneView search")
+@MainActor
+struct ListPageSearchTests {
+  private func search(_ page: ListPaneView, for text: String) {
+    page.searchField.stringValue = text
+    _ = (page.searchField.target as? NSObject)?.perform(page.searchField.action)
+  }
+
+  @Test("the search field narrows the history to matching pages, under their day")
+  func history() throws {
+    let history = BrowsingHistory(inMemory: true)
+    history.recordVisit(url: "https://github.com/a", title: "Repo")
+    history.recordVisit(url: "https://example.com", title: "Example")
+    let page = ListPaneView(history: history)
+    let list = try #require(page.historyList)
+
+    search(page, for: "github")
+    // The "Today" header and the one page.
+    #expect(list.numberOfRows(in: NSTableView()) == 2)
+
+    search(page, for: "")
+    #expect(list.numberOfRows(in: NSTableView()) == 3)
+  }
+
+  @Test("a search lists matching bookmarks flat, out of their folders")
+  func bookmarks() throws {
+    let bookmarks = Bookmarks(databasePath: ":memory:")
+    let folder = try #require(bookmarks.createFolder(title: "Work", parentId: nil))
+    _ = bookmarks.add(url: "https://github.com/a", title: "Repo", parentId: folder)
+    _ = bookmarks.add(url: "https://example.com", title: "Example")
+    let page = ListPaneView(bookmarks: bookmarks)
+    let list = try #require(page.bookmarksList)
+
+    search(page, for: "repo")
+    #expect(list.outlineView(NSOutlineView(), numberOfChildrenOfItem: nil) == 1)
+  }
+}
 
 @Suite("PaneContainerViewController.firstPane")
 struct FirstPaneTests {

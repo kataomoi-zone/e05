@@ -545,7 +545,10 @@ extension PaneContainerViewController {
         title: "Find in Page",
         keyEquivalent: "f",
         handler: { [weak self] in self?.openFindBar() },
-        validate: { [weak self] in (self?.focusedPane?.findHelper != nil, nil) },
+        validate: { [weak self] in
+          let pane = self?.focusedPane
+          return (pane?.findHelper != nil || pane?.listView != nil, nil)
+        },
         separatorBefore: true
       ),
       Action(
