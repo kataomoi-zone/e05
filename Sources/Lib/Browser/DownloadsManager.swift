@@ -368,6 +368,22 @@ public final class DownloadsManager: NSObject, WKDownloadDelegate {
         // branch flips to `.cancelled` for the row.
         return nil
       }
+      // The download may have been removed or cleared while the panel
+      // was up, and replacing a file for it would lose the file.
+      guard activeByWKDownload[ObjectIdentifier(download)] == id else { return nil }
+      // WebKit fails a download whose destination already exists, and
+      // the panel has asked the user to confirm replacing it. To the
+      // Trash rather than gone: the download may yet fail, and leave
+      // nothing in the file's place.
+      if FileManager.default.fileExists(atPath: chosen.path) {
+        do {
+          try FileManager.default.trashItem(at: chosen, resultingItemURL: nil)
+        } catch {
+          logger.warning(
+            "[downloads/prompt] failed to replace existing file: \(error.localizedDescription, privacy: .public)"
+          )
+        }
+      }
       destinationURL = chosen
     } else {
       // `alwaysPromptDownload == false` or headless / pre-window:
