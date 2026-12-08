@@ -408,6 +408,7 @@ public final class PaneContainerViewController: NSViewController {
     installSidebar(
       initiallyPinned: initiallyPinned,
       initiallyCollapsedIds: initiallyCollapsedIds)
+    installDownloadsPanel()
     installToastOverlay()
     startMediaAudibleTick()
     startMemoryPressureMonitor()

@@ -40,6 +40,8 @@ final class DownloadsListView: NSView {
   /// live URL so a racing store mutation can't copy a stale string.
   var onCopyURL: ((Int64) -> Void)?
 
+  static var rowHeight: CGFloat { DownloadsListCellView.height }
+
   private let manager: DownloadsManager
   private var listenerToken: DownloadsListenerToken?
   private let scrollView = NSScrollView()
@@ -51,6 +53,10 @@ final class DownloadsListView: NSView {
   /// URL.
   var query = "" {
     didSet { if query != oldValue { reload() } }
+  }
+  /// The downloads to list, or nil for all of them.
+  var only: Set<Int64>? {
+    didSet { if only != oldValue { reload() } }
   }
   nonisolated(unsafe) private var scrollObserver: NSObjectProtocol?
 
@@ -101,7 +107,7 @@ final class DownloadsListView: NSView {
     tableView.addTableColumn(column)
     tableView.headerView = nil
     tableView.backgroundColor = .clear
-    tableView.rowHeight = DownloadsListCellView.height
+    tableView.rowHeight = Self.rowHeight
     tableView.intercellSpacing = .zero
     tableView.selectionHighlightStyle = .regular
     tableView.allowsMultipleSelection = false
@@ -112,6 +118,7 @@ final class DownloadsListView: NSView {
     tableView.delegate = self
     scrollView.documentView = tableView
     scrollView.hasVerticalScroller = true
+    scrollView.autohidesScrollers = true
     scrollView.drawsBackground = false
     scrollView.translatesAutoresizingMaskIntoConstraints = false
     addSubview(scrollView)
@@ -145,7 +152,9 @@ final class DownloadsListView: NSView {
 
   private func reload() {
     let all = manager.all()
-    let newRows = all.filter { listPageMatches(query, in: $0.filename + "\n" + $0.url) }
+    let newRows = all.filter {
+      (only?.contains($0.id) ?? true) && listPageMatches(query, in: $0.filename + "\n" + $0.url)
+    }
     // Fast path: the manager fires listeners for *every* progress
     // tick, not just membership changes. If the row identity list
     // is unchanged we skip `reloadData` (which would re-run

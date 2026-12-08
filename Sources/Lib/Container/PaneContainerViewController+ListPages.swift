@@ -57,6 +57,18 @@ extension PaneContainerViewController {
     if let downloads = lv.downloadsList { wireDownloadsList(downloads) }
   }
 
+  /// The downloads panel in the bottom-trailing corner, above the panes
+  /// and the sidebar, with the downloads page's row actions.
+  func installDownloadsPanel() {
+    let panel = DownloadsPanelView(manager: downloadsManager)
+    view.addSubview(panel)
+    NSLayoutConstraint.activate([
+      panel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+      panel.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -16),
+    ])
+    wireDownloadsList(panel.list)
+  }
+
   private func wireDownloadsList(_ list: DownloadsListView) {
     list.onCancel = { [weak self] id in self?.downloadsManager.cancel(id: id) }
     list.onPause = { [weak self] id in self?.downloadsManager.pause(id: id) }
