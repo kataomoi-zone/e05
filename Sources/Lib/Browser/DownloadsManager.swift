@@ -127,7 +127,9 @@ public final class DownloadsManager: NSObject, WKDownloadDelegate {
   /// single sheet at a time. Serialise here so each user choice is
   /// resolved against a fresh sheet.
   private var pendingDestinationPrompts: [DestinationPromptRequest] = []
-  private var isPresentingDestinationPrompt = false
+  /// The prompt on screen and its panel, so a download that fails
+  /// while the user is still choosing can take its sheet down.
+  private var presentedDestinationPrompt: (request: DestinationPromptRequest, panel: NSSavePanel)?
 
   /// Headless WKWebView used solely as the entry point for
   /// `resumeDownload(fromResumeData:)`. It's never attached to a
@@ -359,7 +361,7 @@ public final class DownloadsManager: NSObject, WKDownloadDelegate {
     if preferences.alwaysPromptDownload, let window = windowProvider?() {
       guard
         let chosen = await presentDestinationPrompt(
-          suggested: sanitized, window: window
+          downloadId: id, suggested: sanitized, window: window
         )
       else {
         // User dismissed the sheet. Returning nil cancels the
@@ -505,6 +507,7 @@ public final class DownloadsManager: NSObject, WKDownloadDelegate {
       id: id, state: entry.state.rawValue,
       completedAt: entry.completedAt, errorMessage: entry.errorMessage
     )
+    withdrawDestinationPrompt(downloadId: id)
     fireListeners()
   }
 
@@ -686,6 +689,7 @@ public final class DownloadsManager: NSObject, WKDownloadDelegate {
         entry.wkDownload = nil
         Task { @MainActor in _ = await wk.cancel() }
       }
+      withdrawDestinationPrompt(downloadId: id)
     case .paused:
       try? FileManager.default.removeItem(at: Self.sidecarURL(for: id))
     case .completed, .failed, .cancelled:
@@ -719,6 +723,7 @@ public final class DownloadsManager: NSObject, WKDownloadDelegate {
     // its guard short-circuits before touching a freed `Download`.
     for entry in downloads where entry.state == .downloading {
       entry.wkDownload?.cancel(nil)
+      withdrawDestinationPrompt(downloadId: entry.id)
     }
     // Drop every KVO observation so progress callbacks against soon-
     // to-be-freed `Download` instances can't fire mid-clear.
@@ -752,11 +757,11 @@ public final class DownloadsManager: NSObject, WKDownloadDelegate {
   /// matches Safari / Firefox behaviour: the byte transfer never
   /// begins until a destination is committed.
   private func presentDestinationPrompt(
-    suggested: String, window: NSWindow
+    downloadId: Int64, suggested: String, window: NSWindow
   ) async -> URL? {
     await withCheckedContinuation { continuation in
       let request = DestinationPromptRequest(
-        suggested: suggested, window: window,
+        downloadId: downloadId, suggested: suggested, window: window,
         continuation: continuation
       )
       pendingDestinationPrompts.append(request)
@@ -764,11 +769,26 @@ public final class DownloadsManager: NSObject, WKDownloadDelegate {
     }
   }
 
+  /// Drop the destination prompt of a download that has failed or been
+  /// removed: there is nothing left to save, so its sheet would only
+  /// hold the window greyed for a choice that goes nowhere.
+  private func withdrawDestinationPrompt(downloadId: Int64) {
+    if let index = pendingDestinationPrompts.firstIndex(where: { $0.downloadId == downloadId }) {
+      pendingDestinationPrompts.remove(at: index).resolve(with: nil)
+    }
+    if let presented = presentedDestinationPrompt,
+      presented.request.downloadId == downloadId
+    {
+      // Ending the sheet runs its completion handler, which resolves
+      // the request and presents the next one in the queue.
+      presented.request.window.endSheet(presented.panel, returnCode: .cancel)
+    }
+  }
+
   private func drainDestinationPromptQueue() {
-    guard !isPresentingDestinationPrompt else { return }
+    guard presentedDestinationPrompt == nil else { return }
     guard !pendingDestinationPrompts.isEmpty else { return }
     let request = pendingDestinationPrompts.removeFirst()
-    isPresentingDestinationPrompt = true
 
     let panel = NSSavePanel()
     panel.nameFieldStringValue = request.suggested
@@ -794,6 +814,7 @@ public final class DownloadsManager: NSObject, WKDownloadDelegate {
       panel.allowedContentTypes = [type]
     }
 
+    presentedDestinationPrompt = (request, panel)
     panel.beginSheetModal(for: request.window) { [weak self] response in
       // AppKit fires the completion on the main queue but the
       // closure type isn't `@MainActor`, so re-assert isolation
@@ -804,7 +825,7 @@ public final class DownloadsManager: NSObject, WKDownloadDelegate {
         let resolved: URL? = response == .OK ? panel.url : nil
         request.resolve(with: resolved)
         guard let self else { return }
-        self.isPresentingDestinationPrompt = false
+        self.presentedDestinationPrompt = nil
         self.drainDestinationPromptQueue()
       }
     }
@@ -896,14 +917,16 @@ public final class DownloadsManager: NSObject, WKDownloadDelegate {
 /// future change that introduces transient host windows.
 @MainActor
 private final class DestinationPromptRequest {
+  let downloadId: Int64
   let suggested: String
   let window: NSWindow
   private var continuation: CheckedContinuation<URL?, Never>?
 
   init(
-    suggested: String, window: NSWindow,
+    downloadId: Int64, suggested: String, window: NSWindow,
     continuation: CheckedContinuation<URL?, Never>
   ) {
+    self.downloadId = downloadId
     self.suggested = suggested
     self.window = window
     self.continuation = continuation
