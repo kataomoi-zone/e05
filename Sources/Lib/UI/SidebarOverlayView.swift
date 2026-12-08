@@ -2,8 +2,8 @@ import AppKit
 
 /// Root visual container of the sidebar. Wraps an `NSGlassEffectView`
 /// (macOS 26 Tahoe Liquid Glass) whose `contentView` hosts the header,
-/// the mode-dependent content area (worklane / per-mode views /
-/// placeholder), and the bottom places section.
+/// the mode-dependent content area (worklane / extensions), and the
+/// bottom places section.
 ///
 /// Subviews must be added to `contentView` — adding siblings outside
 /// of it carries no z-order guarantee (Apple, WWDC25 session 310).
@@ -12,13 +12,12 @@ import AppKit
 /// current single-glass layout doesn't benefit from one.
 ///
 /// The mode area hosts two visually exclusive views (`worklane`,
-/// `extensionsView`) plus a `placeholder` fallback, all sharing the
-/// same rect. `applyMode` flips `isHidden` on exactly one.
+/// `extensionsView`) sharing the same rect. `applyMode` flips
+/// `isHidden` on them.
 @MainActor
 final class SidebarOverlayView: NSView {
   let header = SidebarHeaderView()
   let worklane = WorklaneSectionView()
-  let placeholder = PlaceholderContentView()
   let places = PlacesSectionView()
 
   /// Called when the cursor enters the sidebar's visible footprint.
@@ -34,9 +33,7 @@ final class SidebarOverlayView: NSView {
   private var hoverTrackingArea: NSTrackingArea?
 
   /// Current extensions-mode view, installed by the view controller
-  /// once the container reference is set. Nil until then;
-  /// `applyMode(.extensions)` tolerates the absence by falling through
-  /// to the placeholder.
+  /// once the container reference is set. Nil until then.
   private(set) var extensionsView: NSView?
 
   private let glass = NSGlassEffectView()
@@ -95,16 +92,14 @@ final class SidebarOverlayView: NSView {
   private func setupContent() {
     content.addSubview(header)
     content.addSubview(worklane)
-    content.addSubview(placeholder)
     content.addSubview(places)
     NSLayoutConstraint.activate([
       header.topAnchor.constraint(equalTo: content.topAnchor),
       header.leadingAnchor.constraint(equalTo: content.leadingAnchor),
       header.trailingAnchor.constraint(equalTo: content.trailingAnchor),
 
-      // worklane and placeholder occupy the same rect — only one
-      // is visible at a time, toggled by the view controller in
-      // response to mode changes. Worklane is pinned to the full
+      // The worklane shares its rect with the extensions view; the
+      // view controller shows one per mode. Worklane is pinned to the full
       // available height (rather than `lessThanOrEqualTo`) so its
       // internal scroll view has a bounded frame to scroll within;
       // letting it shrink with content meant unbounded growth pushed
@@ -114,19 +109,10 @@ final class SidebarOverlayView: NSView {
       worklane.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -4),
       worklane.bottomAnchor.constraint(equalTo: places.topAnchor, constant: -8),
 
-      placeholder.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 8),
-      placeholder.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 4),
-      placeholder.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -4),
-      placeholder.bottomAnchor.constraint(equalTo: places.topAnchor, constant: -8),
-
       places.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 4),
       places.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -4),
       places.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -8),
     ])
-
-    // Default state: Tabs mode visible, placeholder hidden. The view
-    // controller re-synchronises this on its first `applyMode` call.
-    placeholder.isHidden = true
   }
 
   /// Install the extensions-mode view into the shared mode area.

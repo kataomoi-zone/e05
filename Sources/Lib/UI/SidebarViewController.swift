@@ -470,18 +470,6 @@ final class SidebarViewController: NSViewController {
     overlay.places.setCurrentMode(mode)
     overlay.worklane.isHidden = mode != .tabs
     overlay.extensionsView?.isHidden = mode != .extensions
-    // Placeholder is a fallback for modes whose real content view
-    // hasn't been installed yet (e.g. attachContainer hasn't run).
-    // Once every mode carries a real view, this collapses to an
-    // unconditional `true`.
-    let hasRealView =
-      (mode == .tabs)
-      || (mode == .extensions && overlay.extensionsView != nil)
-    overlay.placeholder.isHidden = hasRealView
-    // Always assign — clearing on modes with a real view — so the
-    // hidden placeholder never carries a stale string from the
-    // previously active mode.
-    overlay.placeholder.message = mode.placeholderMessage
   }
 
   // MARK: - State machine entry points

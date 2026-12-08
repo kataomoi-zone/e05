@@ -22,16 +22,4 @@ enum SidebarMode: CaseIterable {
     case .extensions: return "puzzlepiece.extension"
     }
   }
-
-  /// Text shown in the placeholder view for modes that don't have a
-  /// real content view wired yet. Every current mode ships a real
-  /// view so the string is empty, but the placeholder is still
-  /// assigned on every mode change so it never carries stale text
-  /// from a previous mode (which accessibility tooling or a future
-  /// fade animation could expose).
-  var placeholderMessage: String {
-    switch self {
-    case .tabs, .extensions: return ""
-    }
-  }
 }
