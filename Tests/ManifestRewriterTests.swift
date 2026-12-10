@@ -98,6 +98,33 @@ struct ManifestRewriterMV2Tests {
     }
   }
 
+  @Test("allows blob: workers unless the extension sets worker-src")
+  func allowsBlobWorkers() throws {
+    try withTempDir { dir in
+      try writeManifest(
+        [
+          "manifest_version": 3, "name": "Test", "version": "1.0",
+          "content_security_policy": [
+            "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+          ],
+        ], to: dir)
+      _ = try ManifestRewriter.mv3ToMV2(at: dir)
+      let csp = try readManifest(dir)["content_security_policy"] as? String ?? ""
+      #expect(csp.contains("worker-src 'self' blob:"))
+    }
+    try withTempDir { dir in
+      try writeManifest(
+        [
+          "manifest_version": 3, "name": "Test", "version": "1.0",
+          "content_security_policy": ["extension_pages": "script-src 'self'; worker-src 'none'"],
+        ], to: dir)
+      _ = try ManifestRewriter.mv3ToMV2(at: dir)
+      let csp = try readManifest(dir)["content_security_policy"] as? String ?? ""
+      #expect(csp.contains("worker-src 'none'"))
+      #expect(!csp.contains("blob:"))
+    }
+  }
+
   @Test("leaves an MV2 manifest untouched")
   func skipsMV2() throws {
     try withTempDir { dir in

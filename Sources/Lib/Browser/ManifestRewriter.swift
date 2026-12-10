@@ -720,6 +720,14 @@ enum ManifestRewriter {
     if !result.contains("object-src") {
       result = "\(result); object-src 'self'"
     }
+    // Chrome lets an extension page start a worker from a blob: URL it
+    // made under `script-src 'self'`. Under the rewritten policy WebKit
+    // blocks it, so wllama's OPFS writer worker (in-situ-translator)
+    // never runs and the model download restarts forever. Only when the
+    // extension set no worker-src itself.
+    if !result.contains("worker-src") {
+      result = "\(result); worker-src 'self' blob:"
+    }
     return result
   }
 
