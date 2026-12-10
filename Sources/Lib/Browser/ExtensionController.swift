@@ -274,6 +274,8 @@ public final class ExtensionController {
     )
     userContent.add(relayHandler, name: "e05ConsoleRelay")
     self.consoleRelayHandler = relayHandler
+    userContent.addScriptMessageHandler(
+      ExtensionOffscreen.shared, contentWorld: .page, name: ExtensionOffscreen.handlerName)
 
     // Polyfill MV3-only chrome.* surfaces that WebKit's WKWebExtension
     // does not implement. 1Password's bg invokes
@@ -285,6 +287,7 @@ public final class ExtensionController {
     // log followed by a perpetual loading spinner). Stubs return
     // empty / no-op responses so callers see "feature unsupported"
     // rather than a parse error and keep walking the init chain.
+    // `chrome.offscreen` alone is real, backed by `ExtensionOffscreen`.
     //
     // Set E05_DISABLE_CHROME_POLYFILL=1 in the environment to skip
     // the injection — useful while bisecting polyfill regressions to
@@ -413,6 +416,18 @@ public final class ExtensionController {
           && window.__e05PolyfillDisabled.has(name);
       }
       if (!disabled('offscreen') && !chrome.offscreen) {
+        // Backed by a windowless native page (ExtensionOffscreen). Without
+        // the handler (a page outside the extension config) the calls
+        // fall back to "no document".
+        const offscreenChannel = window.webkit && window.webkit.messageHandlers
+          && window.webkit.messageHandlers.e05Offscreen;
+        function offscreen(request, callback) {
+          const p = offscreenChannel
+            ? offscreenChannel.postMessage(request)
+            : Promise.resolve(request.op === 'has' ? false : undefined);
+          if (typeof callback !== 'function') return p;
+          p.then(callback, function() { callback(); });
+        }
         chrome.offscreen = {
           Reason: {
             AUDIO_PLAYBACK: 'AUDIO_PLAYBACK', IFRAME_SCRIPTING: 'IFRAME_SCRIPTING',
@@ -424,9 +439,11 @@ public final class ExtensionController {
             GEOLOCATION: 'GEOLOCATION',
           },
           DocumentLifecycle: { ACTIVE: 'active', PRERENDER: 'prerender' },
-          createDocument: function() { return Promise.resolve(); },
-          closeDocument: function() { return Promise.resolve(); },
-          hasDocument: function() { return Promise.resolve(false); },
+          createDocument: function(params, callback) {
+            return offscreen({ op: 'create', url: params && params.url }, callback);
+          },
+          closeDocument: function(callback) { return offscreen({ op: 'close' }, callback); },
+          hasDocument: function(callback) { return offscreen({ op: 'has' }, callback); },
         };
         console.log('[e05/polyfill] chrome.offscreen stubbed at', location.href);
       }
@@ -1457,6 +1474,7 @@ public final class ExtensionController {
       // disabled rows because `load(at:)` never called `controller.load`
       // for them in the first place, so calling unload here would throw.
       do {
+        ExtensionOffscreen.shared.close(for: oldCtx)
         try controller.unload(oldCtx)
       } catch {
         logger.error(
@@ -1836,6 +1854,7 @@ public final class ExtensionController {
     // resulting log line reads like a real bug.
     if !disabledExtensions.contains(filename) {
       do {
+        ExtensionOffscreen.shared.close(for: ctx)
         try controller.unload(ctx)
       } catch {
         logger.error(
@@ -1919,6 +1938,7 @@ public final class ExtensionController {
       errorsTasksByFilename[filename]?.cancel()
       errorsTasksByFilename.removeValue(forKey: filename)
       do {
+        ExtensionOffscreen.shared.close(for: ctx)
         try controller.unload(ctx)
         logger.info("Disabled '\(displayName, privacy: .public)'")
       } catch {

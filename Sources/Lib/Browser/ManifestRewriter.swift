@@ -20,7 +20,9 @@ private let logger = Logger(subsystem: LogSubsystem.app, category: "ManifestRewr
 /// - bg code that calls `importScripts(...)` (SW-only global)
 /// - bg code that touches `self.clients` / `ServiceWorkerRegistration`
 /// - declarative_net_request rules (MV2 has webRequest blocking only)
-/// - offscreen documents
+///
+/// Offscreen documents are left to the `chrome.offscreen` polyfill
+/// (`ExtensionOffscreen`).
 enum ManifestRewriter {
   /// Reproduce Chromium's `crx_file::id_util::GenerateId` over the
   /// SubjectPublicKeyInfo DER bytes encoded in `manifest.json`'s
