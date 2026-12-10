@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import WebKit
 import os.log
 
@@ -1216,6 +1217,14 @@ public final class ExtensionController {
     // first-run flow. Using the source filename keeps the identifier
     // deterministic across runs without leaking the path.
     ctx.uniqueIdentifier = "e05.\(sourceURL.lastPathComponent)"
+    // chrome.storage follows the identifier, but IndexedDB, localStorage
+    // and OPFS follow the page origin, and the default base URL gets a new
+    // random host each launch, orphaning that data on every restart. The
+    // host is a hash of the identifier because the directory name need
+    // not be a valid host.
+    let host = SHA256.hash(data: Data(ctx.uniqueIdentifier.utf8)).prefix(16)
+      .map { String(format: "%02x", $0) }.joined()
+    if let base = URL(string: "webkit-extension://\(host)/") { ctx.baseURL = base }
 
     // Surface the extension's background page / service worker (and
     // every popup web view it ever opens) in Safari's Develop menu so
