@@ -1,7 +1,8 @@
 import AppKit
 
 /// Right-click / control-click context menu for finder panes.
-/// Surfaces row-level actions (Open / Open With / Move to Trash /
+/// Surfaces row-level actions (Open / Show Package Contents /
+/// Open With / Move to Trash /
 /// Get Info / Rename / Compress / Duplicate / Make Alias /
 /// Quick Look / Copy / Share) and directory-level actions
 /// (New Folder / New Folder with Selection on multi-select).
@@ -51,6 +52,13 @@ extension FinderPaneView {
           title: "Open",
           symbolName: "arrow.up.forward.square",
           action: #selector(contextMenuOpen(_:))))
+      if Self.isPackage(urls[0]) {
+        menu.addItem(
+          makeContextMenuItem(
+            title: "Show Package Contents",
+            symbolName: "shippingbox",
+            action: #selector(contextMenuShowPackageContents(_:))))
+      }
       menu.addItem(
         makeContextMenuItem(
           title: "Open With...",
@@ -194,6 +202,10 @@ extension FinderPaneView {
   }
 
   @objc func contextMenuOpen(_ sender: Any?) { openSelectedRow() }
+  @objc func contextMenuShowPackageContents(_ sender: Any?) {
+    guard let url = firstSelectedURL else { return }
+    navigate(to: url, intoPackage: true)
+  }
   @objc func contextMenuOpenWith(_ sender: Any?) { openSelectionWithChosenApplication() }
   @objc func contextMenuTrash(_ sender: Any?) { trashSelection() }
   @objc func contextMenuGetInfo(_ sender: Any?) { showInfoForSelection() }

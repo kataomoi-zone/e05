@@ -22,7 +22,7 @@ Alpha. macOS 26+ only.
 - Memory saver: idle browser panes auto-suspend after a configurable idle timeout (60 minutes by default) and on system memory pressure, restoring each pane's full back/forward history and scroll position on relaunch via the WKWebView interaction state.
 - Web Notifications routed to native macOS banners with deep-link dispatch through the page's Service Worker.
 - Per-host site permissions for camera / microphone / geolocation / notifications, and per-site mute.
-- Finder pane (`e05://finder`) with inline rename, undo/redo across move / trash / new folder / duplicate / drag-drop, icon view with QuickLook thumbnails, and a rich right-click menu (Open, Open With, Get Info, Rename, Compress, Duplicate, Make Alias, Quick Look, Copy / Copy as Pathname, Paste, Share, Show in Finder, New Folder with Selection).
+- Finder pane (`e05://finder`) with inline rename, undo/redo across move / trash / new folder / duplicate / drag-drop, icon view with QuickLook thumbnails, and a rich right-click menu (Open, Show Package Contents, Open With, Get Info, Rename, Compress, Duplicate, Make Alias, Quick Look, Copy / Copy as Pathname, Paste, Share, Show in Finder, New Folder with Selection).
 - Toast feedback overlay, command palette, per-pane find bar.
 - Program status in the sidebar: a terminal program that reports what it is doing over [OSC 7501](https://www.superlogical.com/rex/docs/build/program-status) — Claude Code does — shows as working, waiting for you, done or failed on its pane's row, rolled up to its workspace, with a loading bar above the pane while it works. No plugin or hook needed.
 - Clipboard prompts: a paste that looks like it would run commands, and a program reading or writing the clipboard (OSC 52, Kitty clipboard protocol), ask first, following Ghostty's `clipboard-paste-protection`, `clipboard-read` and `clipboard-write`.
@@ -85,7 +85,7 @@ The bindings below are the **defaults** — remap, clear, or reset any of them i
 | | `⌘⇧ ]` / `⌘⇧ [` | Next / previous workspace |
 | Finder pane | `⌘⌫` | Move selection to Trash |
 | | `⌘⇧ .` | Toggle hidden files |
-| | (right-click) | Open, Open With, Get Info, Rename, Compress, Duplicate, Make Alias, Quick Look, Copy, Copy as Pathname, Paste, Share, Show in Finder, New Folder with Selection |
+| | (right-click) | Open, Show Package Contents, Open With, Get Info, Rename, Compress, Duplicate, Make Alias, Quick Look, Copy, Copy as Pathname, Paste, Share, Show in Finder, New Folder with Selection |
 | Pages | `⌘ Y` / `⌘⌥ B` / `⌘⌥ L` | Open History / Bookmarks / Downloads, or focus the one already open |
 | Sidebar | `⌘⌥ T` / `E` | Open Tabs / Extensions |
 | UI | `⌘⇧ P` | Command palette |
