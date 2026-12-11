@@ -25,12 +25,15 @@ extension FinderPaneView {
   /// of jumping inside the pane. `URLResourceKey.isAliasFileKey` is
   /// the modern way to detect them; `URL(resolvingAliasFileAt:options:)`
   /// follows the bookmark to the live target.
+  /// Packages (`.app`, `.bundle`, …) open like files, as in Finder,
+  /// unless `intoPackage` asks for their contents.
+  ///
   /// Returns `false` when `url` resolves to nothing on disk so callers
   /// (e.g. URL-bar entry) can surface the dead path instead of leaving
   /// it a silent no-op. Returns `true` once a directory load is queued
   /// or a file is handed to `NSWorkspace`.
   @discardableResult
-  public func navigate(to url: URL) -> Bool {
+  public func navigate(to url: URL, intoPackage: Bool = false) -> Bool {
     var target = url
     if let values = try? url.resourceValues(forKeys: [.isAliasFileKey]),
       values.isAliasFile == true,
@@ -47,12 +50,16 @@ extension FinderPaneView {
       logger.warning("navigate(to:) target does not exist: \(resolved.path, privacy: .public)")
       return false
     }
-    if isDir.boolValue {
+    if isDir.boolValue && (intoPackage || !Self.isPackage(resolved)) {
       loadDirectory(url: resolved, pushHistory: true, announce: true)
     } else {
       NSWorkspace.shared.open(resolved)
     }
     return true
+  }
+
+  nonisolated static func isPackage(_ url: URL) -> Bool {
+    (try? url.resourceValues(forKeys: [.isPackageKey]))?.isPackage == true
   }
 
   public func goBack() {

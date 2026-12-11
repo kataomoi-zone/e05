@@ -641,7 +641,11 @@ extension PaneContainerViewController {
         let path = newAddress.currentPath
         if path.isEmpty {
           navigated = false
-        } else if fv.navigate(to: URL(fileURLWithPath: path, isDirectory: true)) {
+        } else if fv.navigate(
+          // A typed path is where to go, as in Finder's Go to Folder,
+          // not something to launch.
+          to: URL(fileURLWithPath: path, isDirectory: true), intoPackage: true)
+        {
           pane.address = newAddress
         } else {
           // Surface the dead path instead of silently ignoring it, and
