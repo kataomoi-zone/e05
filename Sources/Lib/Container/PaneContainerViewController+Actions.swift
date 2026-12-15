@@ -776,6 +776,22 @@ extension PaneContainerViewController {
         handler: { [weak self] in self?.sidebarVC?.openMode(.extensions) }
       ),
       Action(
+        id: "check_extension_updates",
+        title: "Check for Extension Updates",
+        handler: { [weak self] in
+          Task { @MainActor in
+            let message =
+              switch await ExtensionController.shared.checkForUpdates() {
+              case nil: "Could Not Check Extension Updates"
+              case 0: "Extensions Are Up to Date"
+              case 1: "Updated 1 Extension"
+              case let n?: "Updated \(n) Extensions"
+              }
+            self?.showToast(message)
+          }
+        }
+      ),
+      Action(
         id: "workspace_new",
         title: "New Workspace",
         keyEquivalent: "n",

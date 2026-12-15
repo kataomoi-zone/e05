@@ -1088,9 +1088,10 @@ public final class ExtensionController {
       return
     }
 
-    // An install the app quit in the middle of; it was never approved.
+    // Left by a quit mid-install (never approved) or mid-update (the
+    // swap is atomic, so the installed tree is whole either way).
     for name in (try? fm.contentsOfDirectory(atPath: root.path)) ?? []
-    where name.hasPrefix(Self.stagingPrefix) {
+    where name.hasPrefix(Self.stagingPrefix) || name.hasPrefix(Self.backupPrefix) {
       try? fm.removeItem(at: root.appendingPathComponent(name))
     }
 
@@ -1689,6 +1690,180 @@ public final class ExtensionController {
     try Self.unpack(zipData, into: staged)
     return try await admit(staged, as: dst, window: window)
   }
+
+  // MARK: - Updates
+
+  private var updateClock: Timer?
+  private var updateRound: Task<Int?, Never>?
+  /// A version the user turned down, kept so the hourly clock doesn't
+  /// ask again; a relaunch or a later version asks afresh.
+  private var declinedUpdates: [String: String] = [:]
+
+  private static let updateCheckedKey = "extensions.updateChecked"
+  private static let updateRetryKey = "extensions.updateRetry"
+  private static let updateFailuresKey = "extensions.updateFailures"
+  private static let updateInterval: TimeInterval = 20 * 60 * 60
+
+  /// Check store-installed extensions for updates about once a day. The
+  /// clock ticks hourly so a browser left open for days keeps checking;
+  /// a failed round (no network after a wake, the store down) is tried
+  /// again an hour later, then two, four… up to the usual interval.
+  public func startAutomaticUpdates() {
+    guard updateClock == nil else { return }
+    updateClock = Timer.scheduledTimer(withTimeInterval: 60 * 60, repeats: true) { _ in
+      MainActor.assumeIsolated { ExtensionController.shared.checkForUpdatesIfDue() }
+    }
+    updateClock?.tolerance = 5 * 60
+    checkForUpdatesIfDue()
+  }
+
+  private func checkForUpdatesIfDue() {
+    let defaults = UserDefaults.standard
+    let now = Date()
+    if let retry = defaults.object(forKey: Self.updateRetryKey) as? Date {
+      guard now >= retry.addingTimeInterval(-5 * 60) else { return }
+    } else if let checked = defaults.object(forKey: Self.updateCheckedKey) as? Date {
+      guard now.timeIntervalSince(checked) > Self.updateInterval else { return }
+    }
+    Task { _ = await checkForUpdates() }
+  }
+
+  /// Check every store-installed extension now and take in what is newer.
+  /// Returns how many were updated, or nil when a check failed. A round
+  /// already under way is waited for instead of starting a second one.
+  @discardableResult
+  public func checkForUpdates() async -> Int? {
+    if let updateRound { return await updateRound.value }
+    let round = Task { () -> Int? in
+      var updated: Int? = 0
+      for id in installedChromeWebStoreIDs {
+        switch await update(extensionID: id) {
+        case .some(true): updated = updated.map { $0 + 1 }
+        case .some(false): break
+        case .none: updated = nil
+        }
+      }
+      return updated
+    }
+    updateRound = round
+    let updated = await round.value
+    updateRound = nil
+    let defaults = UserDefaults.standard
+    if updated == nil {
+      let failures = defaults.integer(forKey: Self.updateFailuresKey) + 1
+      defaults.set(failures, forKey: Self.updateFailuresKey)
+      let delay = min(60 * 60 * pow(2, Double(failures - 1)), Self.updateInterval)
+      defaults.set(Date().addingTimeInterval(delay), forKey: Self.updateRetryKey)
+    } else {
+      defaults.set(Date(), forKey: Self.updateCheckedKey)
+      defaults.removeObject(forKey: Self.updateRetryKey)
+      defaults.removeObject(forKey: Self.updateFailuresKey)
+    }
+    return updated
+  }
+
+  /// Ask the store about one extension and swap in a newer version. True
+  /// when it was updated, false when there was nothing to take (or it now
+  /// waits on the user), nil when the check or download failed.
+  private func update(extensionID id: String) async -> Bool? {
+    guard let ctx = contextsByFilename[id], let current = ctx.webExtension.version,
+      let dst = loadedExtensions.first(where: { $0.sourceURL.lastPathComponent == id })?.sourceURL,
+      installsInFlight.insert(id).inserted
+    else { return false }
+    // A prompt takes over the in-flight slot and the staged tree.
+    var handedOff = false
+    defer { if !handedOff { installsInFlight.remove(id) } }
+    do {
+      guard
+        let request = ChromeWebStoreUpdate.checkRequest(
+          id: id, version: current, chromeVersion: Self.chromeStoreClientVersion)
+      else { return nil }
+      let (data, response) = try await URLSession.shared.data(for: request)
+      try Self.requireOKResponse(response, source: "Chrome Web Store")
+      guard
+        let offered = ChromeWebStoreUpdate.offeredVersion(
+          in: String(decoding: data, as: UTF8.self), newerThan: current),
+        declinedUpdates[id] != offered
+      else { return false }
+      let zipData = try await Self.downloadFromChromeWebStore(extensionID: id)
+      let staged = try Self.makeStagingURL(for: dst)
+      defer { if !handedOff { try? FileManager.default.removeItem(at: staged) } }
+      try Self.unpack(zipData, into: staged)
+      let newExt = try await Self.parse(at: staged)
+      // The download is whatever the store hands out now; never take an
+      // older or different one than it just offered.
+      guard newExt.version == offered else { return nil }
+      if ExtensionAccess(newExt).asksForMore(than: ExtensionAccess(ctx.webExtension)) {
+        // Key and main are nil while another app is in front, which is
+        // when a scheduled check usually runs; the sheet then waits on a
+        // window for the user to come back. With none, fail the round so
+        // it is retried within the hour.
+        guard
+          let window = NSApp.keyWindow ?? NSApp.mainWindow
+            ?? NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain })
+        else { return nil }
+        // The answer can take days; the round, and every other
+        // extension's update, doesn't wait for it.
+        handedOff = true
+        Task {
+          defer {
+            try? FileManager.default.removeItem(at: staged)
+            installsInFlight.remove(id)
+          }
+          guard await ExtensionInstallPrompt.ask(newExt, isUpdate: true, in: window) else {
+            declinedUpdates[id] = offered
+            return
+          }
+          do {
+            try await swapIn(staged, at: dst)
+          } catch {
+            logger.error(
+              "Update of \(id, privacy: .public) failed: \(String(describing: error), privacy: .public)"
+            )
+          }
+        }
+        return false
+      }
+      try await swapIn(staged, at: dst)
+      logger.info(
+        "Updated \(id, privacy: .public) from \(current, privacy: .public) to \(offered, privacy: .public)"
+      )
+      return true
+    } catch {
+      logger.error(
+        "Update of \(id, privacy: .public) failed: \(String(describing: error), privacy: .public)")
+      return nil
+    }
+  }
+
+  /// Replace the installed tree at `dst` with `staged` and reload it.
+  /// The whole directory is swapped, never unpacked over, so files the
+  /// rewriter left beside the old manifest can't outlive it. The context
+  /// keeps its identifier, so chrome.storage, IndexedDB and OPFS carry
+  /// over. The swap is one atomic exchange, so a crash never leaves `dst`
+  /// missing; the old tree waits beside it as a hidden backup until the
+  /// new one loads.
+  private func swapIn(_ staged: URL, at dst: URL) async throws {
+    let fm = FileManager.default
+    let backupName = "\(Self.backupPrefix)\(dst.lastPathComponent)"
+    let backup = Self.extensionsRoot.appendingPathComponent(backupName)
+    try? fm.removeItem(at: backup)
+    _ = try fm.replaceItemAt(
+      dst, withItemAt: staged, backupItemName: backupName,
+      options: .withoutDeletingBackupItem)
+    do {
+      try await reloadExtension(for: dst)
+      try? fm.removeItem(at: backup)
+    } catch {
+      // `reloadExtension` put the old context back, but over the new
+      // files; restore the old tree and load the old version from it.
+      _ = try? fm.replaceItemAt(dst, withItemAt: backup)
+      try? await reloadExtension(for: dst)
+      throw error
+    }
+  }
+
+  private static let backupPrefix = ".backup-"
 
   /// The extension's current package from the store, as a ZIP.
   private static func downloadFromChromeWebStore(extensionID id: String) async throws -> Data {

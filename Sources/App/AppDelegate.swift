@@ -318,7 +318,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
       container: container
     )
 
-    Task { await ExtensionController.shared.loadAll() }
+    Task {
+      await ExtensionController.shared.loadAll()
+      ExtensionController.shared.startAutomaticUpdates()
+    }
 
     if !hasSavedFrame, let visible = screen?.visibleFrame {
       // Don't use `NSWindow.center()`: it places the top edge one-

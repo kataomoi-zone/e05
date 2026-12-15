@@ -17,7 +17,7 @@ Alpha. macOS 26+ only.
 - Horizontally-tiled columns with intra-column vertical splits, slide animations on insert / reorder / close.
 - Multiple workspaces inside one window, plus ephemeral "private" workspaces with a non-persistent data store.
 - Sidebar with Tabs (workspace + pane tree) and Extensions, hover-peek and pin; History, Bookmarks and Downloads are pages of their own (`e05://history`, `e05://bookmarks`, `e05://downloads`), opened as a column or focused where already open.
-- Per-tab WKWebExtensions: install from the Chrome Web Store, or load an unpacked extension folder or ZIP archive, after a prompt that lists the sites and permissions it gets. Firefox `.xpi` and Safari `.appex` bundles are not supported.
+- Per-tab WKWebExtensions: install from the Chrome Web Store, or load an unpacked extension folder or ZIP archive, after a prompt that lists the sites and permissions it gets. Store extensions update themselves about once a day, asking first when a new version wants more access. Firefox `.xpi` and Safari `.appex` bundles are not supported.
 - Built-in adblocker (declarative + procedural cosmetic + scriptlet injection runtime) with a catalog of filter lists — EasyList, EasyPrivacy, uBlock Origin, AdGuard regional lists, and more — fetched and cached at runtime, with a default-on subset plus optional and custom sources.
 - Memory saver: idle browser panes auto-suspend after a configurable idle timeout (60 minutes by default) and on system memory pressure, restoring each pane's full back/forward history and scroll position on relaunch via the WKWebView interaction state.
 - Web Notifications routed to native macOS banners with deep-link dispatch through the page's Service Worker.

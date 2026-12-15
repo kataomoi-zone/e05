@@ -614,8 +614,8 @@ enum ManifestRewriter {
     // Strip `update_url`: WebKit may treat a Chrome Web Store update
     // endpoint as a hint to silently re-fetch, which lands on the
     // same "archive too small" path that the manual store install
-    // already trips. The extension was installed once and we manage
-    // updates ourselves; nothing inside the bridge benefits from
+    // already trips. `ExtensionController.checkForUpdates` asks the
+    // store itself; nothing inside the bridge benefits from
     // letting the bg / loader contact the store unattended.
     manifest.removeValue(forKey: "update_url")
 

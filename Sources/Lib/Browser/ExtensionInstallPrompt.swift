@@ -9,22 +9,18 @@ struct ExtensionAccess {
   let permissions: Set<String>
   let sites: [WKWebExtension.MatchPattern]
 
-  init(permissions: Set<String>, sites: [WKWebExtension.MatchPattern]) {
-    self.permissions = permissions
-    self.sites = sites
-  }
-
-  init(_ ext: WKWebExtension) {
-    self.init(
-      permissions: Set(ext.requestedPermissions.union(ext.optionalPermissions).map(\.rawValue)),
-      sites: Array(ext.allRequestedMatchPatterns))
+  /// Whether this asks for a permission or a site that `old` was not
+  /// granted, so an update with it must be asked about again.
+  func asksForMore(than old: ExtensionAccess) -> Bool {
+    !permissions.isSubset(of: old.permissions)
+      || sites.contains { new in !old.sites.contains { $0.matches(new) } }
   }
 
   /// The prompt's body: sites first, as Chrome puts them, then the
   /// API permissions by their manifest names.
   var summary: String {
     var lines: [String] = []
-    if sites.contains(where: { $0.matchesAllHosts }) {
+    if sites.contains(where: { $0.matchesAllURLs || $0.host == "*" }) {
       lines.append("Read and change your data on all websites")
     } else if !sites.isEmpty {
       let hosts = Array(Set(sites.compactMap { $0.host })).sorted()
@@ -40,19 +36,32 @@ struct ExtensionAccess {
   }
 }
 
-extension WKWebExtension.MatchPattern {
-  fileprivate var matchesAllHosts: Bool { matchesAllURLs || host == "*" }
+extension ExtensionAccess {
+  init(_ ext: WKWebExtension) {
+    self.init(
+      permissions: Set(ext.requestedPermissions.union(ext.optionalPermissions).map(\.rawValue)),
+      sites: Array(ext.allRequestedMatchPatterns))
+  }
 }
 
-/// The sheet that asks before an extension is added.
+/// The sheet that asks before an extension is added, or updated to a
+/// version that asks for more.
 @MainActor
 enum ExtensionInstallPrompt {
-  static func ask(_ ext: WKWebExtension, in window: NSWindow) async -> Bool {
+  static func ask(_ ext: WKWebExtension, isUpdate: Bool = false, in window: NSWindow) async -> Bool
+  {
     let alert = NSAlert()
-    alert.messageText = "Add “\(ext.displayName ?? "this extension")”?"
-    alert.informativeText = ExtensionAccess(ext).summary
+    let name = ext.displayName ?? "this extension"
+    let summary = ExtensionAccess(ext).summary
+    if isUpdate {
+      alert.messageText = "Update “\(name)”?"
+      alert.informativeText = "The new version asks for more access.\n\n" + summary
+    } else {
+      alert.messageText = "Add “\(name)”?"
+      alert.informativeText = summary
+    }
     if let icon = ext.icon(for: NSSize(width: 64, height: 64)) { alert.icon = icon }
-    alert.addButton(withTitle: "Add Extension")
+    alert.addButton(withTitle: isUpdate ? "Update" : "Add Extension")
     alert.addButton(withTitle: "Cancel")
     return await withCheckedContinuation { continuation in
       alert.beginSheetModal(for: window) { response in
