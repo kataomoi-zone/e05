@@ -220,7 +220,7 @@ public final class BrowserPaneView: NSView, WKNavigationDelegate, WKUIDelegate {
   /// E05" form of the button (i.e. the extension is already
   /// installed and the click is an uninstall intent). The
   /// container is expected to thread the ID into
-  /// ``ExtensionController/installFromChromeWebStore(extensionID:)``
+  /// ``ExtensionController/installFromChromeWebStore(extensionID:window:)``
   /// or
   /// ``ExtensionController/uninstallChromeWebStoreExtension(extensionID:)``
   /// and surface the result.

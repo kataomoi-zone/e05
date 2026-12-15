@@ -214,7 +214,7 @@ final class ExtensionsSidebarView: NSView {
       guard response == .OK, let chosen = panel.urls.first else { return }
       Task { @MainActor in
         do {
-          try await ExtensionController.shared.addExtension(from: chosen)
+          try await ExtensionController.shared.addExtension(from: chosen, window: host)
         } catch {
           self?.presentAddError(error)
         }

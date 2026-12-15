@@ -709,10 +709,16 @@ extension PaneContainerViewController {
             self.showToast("Remove Extension")
             return
           }
+          guard let window = self.view.window ?? NSApp.keyWindow ?? NSApp.mainWindow else {
+            self.showToast("Add Extension Failed — no window to ask on")
+            return
+          }
           do {
-            try await ExtensionController.shared.installFromChromeWebStore(
-              extensionID: extensionID)
-            self.showToast("Add Extension")
+            if try await ExtensionController.shared.installFromChromeWebStore(
+              extensionID: extensionID, window: window)
+            {
+              self.showToast("Add Extension")
+            }
           } catch {
             self.showToast("Add Extension Failed — \(error.localizedDescription)")
           }

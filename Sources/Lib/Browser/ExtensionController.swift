@@ -174,7 +174,7 @@ public final class ExtensionController {
   private var allowsPrivateExtensions: Set<String> = []
 
   /// Chrome Web Store extension IDs whose install is currently in
-  /// flight. ``installFromChromeWebStore(extensionID:)`` is the CWS
+  /// flight. ``installFromChromeWebStore(extensionID:window:)`` is the CWS
   /// overlay's only install entry point, and the rebranded button
   /// carries no loading state the host can see, so the same listing
   /// open in two panes — or a press that slips past the overlay's
@@ -1088,6 +1088,12 @@ public final class ExtensionController {
       return
     }
 
+    // An install the app quit in the middle of; it was never approved.
+    for name in (try? fm.contentsOfDirectory(atPath: root.path)) ?? []
+    where name.hasPrefix(Self.stagingPrefix) {
+      try? fm.removeItem(at: root.appendingPathComponent(name))
+    }
+
     let entries: [URL]
     do {
       entries = try fm.contentsOfDirectory(
@@ -1144,13 +1150,19 @@ public final class ExtensionController {
   }
 
   private func load(at url: URL) async throws {
-    // If `url` points at an unpacked tree, run the MV3→MV2 rewriter
-    // so WKWebExtension can wake the bg via the event-page path
-    // instead of the SW path it doesn't fully implement. ZIP archives
-    // are unpacked in `installDownloadedExtension` before reaching
-    // here; ZIPs that arrive via direct `addExtension(from:)` (e.g.
-    // a user dragging a .zip in) skip the rewrite and run as-is —
-    // not ideal, but degrading gracefully beats failing the install.
+    let ext = try await Self.parse(at: url)
+    try activate(ext: ext, sourceURL: url)
+  }
+
+  /// Parse the extension at `url` the way it will run. An unpacked tree
+  /// goes through the MV3→MV2 rewriter first so WKWebExtension can wake
+  /// the bg via the event-page path instead of the SW path it doesn't
+  /// fully implement. Store ZIPs are unpacked by `unpack(_:into:)`
+  /// before reaching here; ZIPs that
+  /// arrive via direct `addExtension(from:window:)` (e.g. a user dragging a
+  /// .zip in) skip the rewrite and run as-is — not ideal, but degrading
+  /// gracefully beats failing the install.
+  private static func parse(at url: URL) async throws -> WKWebExtension {
     let isDir = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
     if isDir {
       do {
@@ -1163,8 +1175,7 @@ public final class ExtensionController {
         )
       }
     }
-    let ext = try await WKWebExtension(resourceBaseURL: url)
-    try activate(ext: ext, sourceURL: url)
+    return try await WKWebExtension(resourceBaseURL: url)
   }
 
   /// Shared activation tail for the directory/ZIP load path. Builds
@@ -1236,13 +1247,13 @@ public final class ExtensionController {
     ctx.isInspectable = true
     ctx.inspectionName = "e05: \(name)"
 
-    // Pre-grant every requested permission and host pattern so
-    // content-blocking paths run end-to-end without surfacing a
-    // prompt. Placing an extension under `extensionsRoot` is
-    // treated as explicit user trust; a richer permission flow
-    // ships with the extensions sidebar UI.
+    // Grant every requested permission and host pattern so
+    // content-blocking paths run end-to-end without a prompt per
+    // API. The user approved all of it at once in
+    // `ExtensionInstallPrompt` when the extension was added, and
+    // `ExtensionAccess` lists exactly what is granted here.
     //
-    // `optionalPermissions` are pre-granted too. Bitwarden declares
+    // `optionalPermissions` are granted too. Bitwarden declares
     // `nativeMessaging` as optional, and its bg gates biometric
     // unlock on `chrome.permissions.contains({permissions:
     // ['nativeMessaging']})` returning true — without an explicit
@@ -1250,9 +1261,8 @@ public final class ExtensionController {
     // perms), the bg logs "Native messaging permission is missing
     // for biometrics", and the popup silently falls back to
     // password unlock instead of triggering the desktop biometric
-    // prompt. Treating sideload as explicit trust covers optionals
-    // as well; Chrome's policy of asking the user at first use
-    // doesn't fit a developer-only browser.
+    // prompt. The install prompt lists optionals with the rest, so
+    // asking again at first use, as Chrome does, would ask twice.
     let permNames = ext.requestedPermissions.map(\.rawValue).sorted()
     for perm in ext.requestedPermissions {
       ctx.setPermissionStatus(.grantedExplicitly, for: perm)
@@ -1580,41 +1590,66 @@ public final class ExtensionController {
   }
 
   /// Copy an unpacked extension folder (or ZIP archive) into
-  /// `extensionsRoot` and load it, so the new entry appears in the
-  /// sidebar alongside the existing extensions. Throws if the
+  /// `extensionsRoot` and load it once the user approves it in `window`,
+  /// so the new entry appears in the sidebar alongside the existing
+  /// extensions. Returns false when the user cancels. Throws if the
   /// destination already exists — replacing in place would silently
   /// drop user-toggled state and re-arm permission grants for what
-  /// could be a different version. Throws and rolls back the copy if
-  /// the load itself fails (malformed manifest, unsupported manifest
-  /// version, etc.) so a bad install doesn't leave a dead directory
-  /// that re-fails on every launch. The caller (sidebar UI) presents
+  /// could be a different version. The caller (sidebar UI) presents
   /// the error in an `NSAlert`.
-  public func addExtension(from sourceURL: URL) async throws {
-    let fm = FileManager.default
-    try fm.createDirectory(at: Self.extensionsRoot, withIntermediateDirectories: true)
+  @discardableResult
+  public func addExtension(from sourceURL: URL, window: NSWindow) async throws -> Bool {
     let dst = Self.extensionsRoot.appendingPathComponent(sourceURL.lastPathComponent)
-    if fm.fileExists(atPath: dst.path) {
-      throw NSError(
-        domain: Self.errorDomain,
-        code: ErrorCode.alreadyInstalled.rawValue,
-        userInfo: [
-          NSLocalizedDescriptionKey:
-            "An extension named '\(sourceURL.lastPathComponent)' is already installed. "
-            + "Remove the existing copy first if you want to replace it."
-        ]
-      )
-    }
-    try fm.copyItem(at: sourceURL, to: dst)
+    try Self.requireNotInstalled(dst)
+    let staged = try Self.makeStagingURL(for: dst)
+    defer { try? FileManager.default.removeItem(at: staged) }
+    try FileManager.default.copyItem(at: sourceURL, to: staged)
+    return try await admit(staged, as: dst, window: window)
+  }
+
+  private static func requireNotInstalled(_ dst: URL) throws {
+    guard FileManager.default.fileExists(atPath: dst.path) else { return }
+    throw NSError(
+      domain: Self.errorDomain,
+      code: ErrorCode.alreadyInstalled.rawValue,
+      userInfo: [
+        NSLocalizedDescriptionKey:
+          "An extension named '\(dst.lastPathComponent)' is already installed. "
+          + "Remove the existing copy first if you want to replace it."
+      ]
+    )
+  }
+
+  /// Where an extension waits while the user decides: a dot-prefixed
+  /// sibling of `dst`, so `loadAll`, which skips hidden entries, never
+  /// loads one left by a quit mid-prompt, and the move into place is a
+  /// rename on the same volume.
+  private static func makeStagingURL(for dst: URL) throws -> URL {
+    try FileManager.default.createDirectory(
+      at: extensionsRoot, withIntermediateDirectories: true)
+    return extensionsRoot.appendingPathComponent(
+      "\(stagingPrefix)\(UUID().uuidString)-\(dst.lastPathComponent)")
+  }
+
+  private static let stagingPrefix = ".staging-"
+
+  /// Ask about the extension staged at `staged`, then move it to `dst`
+  /// and load it. Nothing reaches `dst` before the user says yes. A
+  /// load failure removes `dst` again so a bad install doesn't leave a
+  /// dead directory that re-fails on every launch.
+  private func admit(_ staged: URL, as dst: URL, window: NSWindow) async throws -> Bool {
+    let ext = try await Self.parse(at: staged)
+    guard await ExtensionInstallPrompt.ask(ext, in: window) else { return false }
+    // The same extension may have landed while the sheet was up.
+    try Self.requireNotInstalled(dst)
+    try FileManager.default.moveItem(at: staged, to: dst)
     do {
       try await load(at: dst)
     } catch {
-      // The copy succeeded but the manifest didn't parse / register.
-      // Removing the destination keeps the next launch's scan from
-      // re-failing on the same input and matches the user's
-      // expectation that a failed install leaves no trace.
       Self.rollbackInstall(at: dst)
       throw error
     }
+    return true
   }
 
   /// Download an extension from the Chrome Web Store via the public
@@ -1627,7 +1662,12 @@ public final class ExtensionController {
   /// stream attacker-supplied bytes into our `WKWebExtension`
   /// loader and silently inherit the auto-promoted permission set
   /// archive-flavoured installs grant.
-  public func installFromChromeWebStore(extensionID id: String) async throws {
+  ///
+  /// Returns false when the user cancels the prompt shown in `window`.
+  @discardableResult
+  public func installFromChromeWebStore(
+    extensionID id: String, window: NSWindow
+  ) async throws -> Bool {
     // Drop a re-entrant install of the same ID — the same listing open
     // in two panes, or a press that slipped past the overlay's
     // per-button lockout. The `@MainActor` isolation makes this
@@ -1638,9 +1678,20 @@ public final class ExtensionController {
       logger.info(
         "Chrome Web Store install for \(id, privacy: .public) already in flight; ignoring re-entrant request"
       )
-      return
+      return false
     }
     defer { installsInFlight.remove(id) }
+    let dst = Self.extensionsRoot.appendingPathComponent(id)
+    try Self.requireNotInstalled(dst)
+    let zipData = try await Self.downloadFromChromeWebStore(extensionID: id)
+    let staged = try Self.makeStagingURL(for: dst)
+    defer { try? FileManager.default.removeItem(at: staged) }
+    try Self.unpack(zipData, into: staged)
+    return try await admit(staged, as: dst, window: window)
+  }
+
+  /// The extension's current package from the store, as a ZIP.
+  private static func downloadFromChromeWebStore(extensionID id: String) async throws -> Data {
     let downloadURL = Self.chromeWebStoreCRXURL(extensionID: id)
     let crx: Data
     do {
@@ -1667,39 +1718,15 @@ public final class ExtensionController {
         ]
       )
     }
-    let zipData = try CRXArchive.extractZIP(from: crx)
-    try await installDownloadedExtension(zipData, suggestedFilename: "\(id).zip")
+    return try CRXArchive.extractZIP(from: crx)
   }
 
-  /// Shared landing path for store-sourced ZIP data: unpack the
-  /// archive into `extensionsRoot/<basename>/`, then run the standard
-  /// `load(at:)`. Used to write the ZIP file in place and let
-  /// WKWebExtension expand it itself, but unpacking up front lets the
-  /// MV3→MV2 manifest rewriter run on the unpacked tree before
-  /// WebKit ever parses it. Same rollback policy as `addExtension` —
-  /// a load failure removes the freshly-written tree so dead installs
-  /// don't accumulate.
-  private func installDownloadedExtension(
-    _ data: Data, suggestedFilename: String
-  ) async throws {
+  /// Unpack store-sourced ZIP data into the directory `dst`, rather than
+  /// handing WKWebExtension the ZIP, so the MV3→MV2 manifest rewriter
+  /// runs on the tree before WebKit ever parses it.
+  private static func unpack(_ data: Data, into dst: URL) throws {
     let fm = FileManager.default
-    try fm.createDirectory(at: Self.extensionsRoot, withIntermediateDirectories: true)
-    let dirName = (suggestedFilename as NSString).deletingPathExtension
-    let dst = Self.extensionsRoot.appendingPathComponent(dirName)
-    if fm.fileExists(atPath: dst.path) {
-      throw NSError(
-        domain: Self.errorDomain,
-        code: ErrorCode.alreadyInstalled.rawValue,
-        userInfo: [
-          NSLocalizedDescriptionKey:
-            "An extension named '\(dirName)' is already installed. "
-            + "Remove the existing copy first if you want to replace it."
-        ]
-      )
-    }
-    let tmpZip = fm.temporaryDirectory.appendingPathComponent(
-      UUID().uuidString + "-" + suggestedFilename
-    )
+    let tmpZip = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".zip")
     try data.write(to: tmpZip, options: [.atomic])
     defer { try? fm.removeItem(at: tmpZip) }
     try fm.createDirectory(at: dst, withIntermediateDirectories: true)
@@ -1709,7 +1736,6 @@ public final class ExtensionController {
     do {
       try proc.run()
     } catch {
-      Self.rollbackInstall(at: dst)
       throw NSError(
         domain: Self.errorDomain,
         code: ErrorCode.bundleInvalid.rawValue,
@@ -1722,7 +1748,6 @@ public final class ExtensionController {
     }
     proc.waitUntilExit()
     guard proc.terminationStatus == 0 else {
-      Self.rollbackInstall(at: dst)
       throw NSError(
         domain: Self.errorDomain,
         code: ErrorCode.bundleInvalid.rawValue,
@@ -1731,12 +1756,6 @@ public final class ExtensionController {
             "/usr/bin/unzip exited with status \(proc.terminationStatus); the archive is corrupt or unsupported."
         ]
       )
-    }
-    do {
-      try await load(at: dst)
-    } catch {
-      Self.rollbackInstall(at: dst)
-      throw error
     }
   }
 

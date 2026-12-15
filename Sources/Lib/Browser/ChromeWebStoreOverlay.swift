@@ -22,7 +22,7 @@ import WebKit
 ///    handler so the request never reaches `chrome.webstorePrivate`
 ///    (which would otherwise log a console error and stall). The
 ///    intercepted extension ID is posted to Swift, where
-///    ``ExtensionController/installFromChromeWebStore(extensionID:)``
+///    ``ExtensionController/installFromChromeWebStore(extensionID:window:)``
 ///    or ``ExtensionController/uninstallChromeWebStoreExtension(extensionID:)``
 ///    runs depending on whether the extension is already installed.
 /// 2. Install state push: the host writes the live install ID list
