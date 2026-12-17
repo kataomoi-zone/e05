@@ -565,7 +565,9 @@ public final class PaneModel {
   /// a `.peek` state — a globally-pinned bar is owned by
   /// `setURLBarVisible(_:)` and must not be collapsed by the peek
   /// lifecycle (Esc / committed navigation).
-  public func setURLBarPeek(_ active: Bool) {
+  public func setURLBarPeek(
+    _ active: Bool, caller: StaticString = #fileID, line: UInt = #line
+  ) {
     let target: URLBarHoverState
     if active {
       // Only `.hidden` enters `.peek`. `.pinned` wins (the global
@@ -578,6 +580,11 @@ public final class PaneModel {
       guard urlBarHoverState == .peek else { return }
       target = .hidden
     }
+    // A bar found open with nobody having asked for it is reported only
+    // now and then; this says which path opened it.
+    logger.info(
+      "urlBar peek=\(active) pane=\(String(describing: self.id), privacy: .public) kind=\(String(describing: self.address.kind), privacy: .public) from=\(caller, privacy: .public):\(line)"
+    )
     urlBarHoverState = target
     applyURLBarVisibility()
   }
