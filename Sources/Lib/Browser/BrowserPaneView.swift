@@ -1597,6 +1597,7 @@ public final class BrowserPaneView: NSView, WKNavigationDelegate, WKUIDelegate {
     // pane. Forcing the notification here keeps the spinner in lock-
     // step with the (now-dead) `WKWebView`.
     let wasLoading = webView.isLoading
+    let hadKeyboard = window?.firstResponder === webView
     noteNavigation("suspended")
     webView.stopLoading()
     webView.pauseAllMediaPlayback(completionHandler: nil)
@@ -1635,6 +1636,9 @@ public final class BrowserPaneView: NSView, WKNavigationDelegate, WKUIDelegate {
 
     suspendedSnapshot = snapshot
     showPlaceholder(title: snapshot.title, url: snapshot.url)
+    // Removing the web view leaves the keyboard on the window, where no
+    // key reaches the pane until it is clicked.
+    if hadKeyboard { window?.makeFirstResponder(placeholderView) }
     onSuspendedStateChanged?()
     return true
   }
@@ -1674,6 +1678,7 @@ public final class BrowserPaneView: NSView, WKNavigationDelegate, WKUIDelegate {
   private func rebuildWebViewFromSnapshot() -> BrowserPaneSnapshot? {
     guard let snapshot = suspendedSnapshot else { return nil }
 
+    let hadKeyboard = placeholderView.map { window?.firstResponder === $0 } ?? false
     hidePlaceholder()
 
     let built = Self.makeWebView(
@@ -1712,6 +1717,10 @@ public final class BrowserPaneView: NSView, WKNavigationDelegate, WKUIDelegate {
     built.webView.navigationIsStuck = { [weak self] in self?.hasStuckNavigation ?? false }
 
     attachWebView()
+    // Removing the placeholder leaves the keyboard on the window, where
+    // keys only the web view answers, such as ⌘← / ⌘→ for back /
+    // forward, reach nothing until the page is clicked.
+    if hadKeyboard { window?.makeFirstResponder(webView) }
     setupObservers()
     observeAdBlockerReady()
 
