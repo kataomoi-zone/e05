@@ -1028,14 +1028,21 @@ extension PaneContainerViewController {
     focusedPane?.browserView?.canNavigateForward ?? false
   }
 
-  /// Forward a ⌘← / ⌘→ keypress notification to the focused browser
-  /// pane so its url observer can fire a "Back" / "Forward" toast once
-  /// WebKit lands the resulting navigation. Called from the app-level
-  /// keyDown monitor; `focusedPane` is module-internal so a public
-  /// hop through the container keeps `AppDelegate` from depending on
-  /// pane-model internals.
-  public func noteNativeBackForwardPressedOnFocusedBrowser(isBack: Bool) {
-    focusedPane?.browserView?.noteNativeBackForwardPressed(isBack: isBack)
+  /// Run Back / Forward for a ⌘← / ⌘→ struck on the focused browser
+  /// pane, as ⌘[ / ⌘] do, and return whether it did. Not while the caret
+  /// is in something editable on the page: a web view has an input
+  /// context only then, and the keys move the caret there.
+  ///
+  /// Not left to WebKit, which goes back on these keys itself only
+  /// until an accessibility client turns on the app's enhanced user
+  /// interface. From then on, for the rest of the run and in every
+  /// pane, WebKit moves a selection on the page instead.
+  public func handleBackForwardArrow(isBack: Bool) -> Bool {
+    guard let bv = focusedPane?.browserView,
+      case let target = bv.firstResponderTarget, view.window?.firstResponder === target,
+      target.inputContext == nil
+    else { return false }
+    return dispatchAction(id: isBack ? "browser_back" : "browser_forward")
   }
 
   // MARK: - Browser Zoom

@@ -232,14 +232,6 @@ public final class BrowserPaneView: NSView, WKNavigationDelegate, WKUIDelegate {
   /// affordance without a full worklane rebuild — the same targeted-
   /// update pattern as ``onAudioStateChanged``.
   public var onSuspendedStateChanged: (() -> Void)?
-  /// Called when a ⌘← / ⌘→ keypress lands an actual navigation in the
-  /// live web view — both full back/forward and SPA same-document
-  /// popstate. Lets the container surface the same "Back"/"Forward"
-  /// toast the ⌘[ / ⌘] action handlers show so feedback is symmetric.
-  /// `true` means a back step. WebKit owns the keypress entirely; the
-  /// callback fires only after the url actually moves, so a no-op press
-  /// (no back history, or cursor-in-text-input) never triggers a toast.
-  public var onNativeBackForward: ((_ isBack: Bool) -> Void)?
   /// Called once a navigation has stayed pending for
   /// ``stuckNavigationThreshold`` and its report has been written, so the
   /// container can tell the user one was saved.
@@ -389,33 +381,6 @@ public final class BrowserPaneView: NSView, WKNavigationDelegate, WKUIDelegate {
   /// `decidePolicyFor` don't inherit a stale `.typed`.
   private var pendingTransition: VisitTransition = .link
 
-  /// Timestamped marker for the most recent ⌘← / ⌘→ keypress on this
-  /// pane (set by `AppDelegate`'s native back/forward monitor, which
-  /// passes the event through rather than swallowing it). The url KVO
-  /// observer pairs it with the next imminent navigation to fire
-  /// `onNativeBackForward`; if no navigation lands inside
-  /// ``nativeBackForwardToastWindow`` the marker is dropped so an
-  /// unrelated link click long after the press never gets retroactively
-  /// labelled "Back".
-  private var pendingNativeNavDirection: (isBack: Bool, at: Date)?
-
-  /// Recency window for pairing a ⌘← / ⌘→ keypress with the actual
-  /// navigation it produced. Long enough to cover a normal full-page
-  /// load over the network, short enough that ⌘← in a focused web
-  /// text input (line-start move, no navigation) won't paint the next
-  /// independent user action with a stale back/forward label.
-  private static let nativeBackForwardToastWindow: TimeInterval = 0.5
-
-  /// Record a ⌘← / ⌘→ keypress so the next imminent url change can
-  /// fire a "Back" / "Forward" toast through ``onNativeBackForward``.
-  /// Called from the app-level keyDown monitor in `AppDelegate`, which
-  /// does not swallow the event — WebKit drives the actual navigation
-  /// and we only correlate it after the fact.
-  public func noteNativeBackForwardPressed(isBack: Bool) {
-    pendingNativeNavDirection = (isBack: isBack, at: Date())
-    recentBackForwardAt = Date()
-  }
-
   /// URLs of entries in the back/forward list that came in through
   /// `setInteractionState` and so don't have a live document in the
   /// current process. Navigating back/forward to one via WebKit's
@@ -431,26 +396,21 @@ public final class BrowserPaneView: NSView, WKNavigationDelegate, WKUIDelegate {
 
   /// Timestamp of the most recent e05-initiated back/forward
   /// invocation on this pane. Set by ``goBack()`` / ``goForward()``
-  /// (used by URL bar buttons and the menu/IPC action handlers) and
-  /// by ``noteNativeBackForwardPressed(isBack:)`` (⌘←/⌘→). Pairs
-  /// with ``restoredEntryURLs`` in the url observer to decide whether
+  /// (used by URL bar buttons, ⌘← / ⌘→ and the menu/IPC action
+  /// handlers). Pairs with ``restoredEntryURLs`` in the url observer to decide whether
   /// the imminent url change needs a forced reload.
   private var recentBackForwardAt: Date?
 
   /// Window used to pair a recent back/forward initiation with the
-  /// url change it produced. Same value as
-  /// ``nativeBackForwardToastWindow`` but kept separate so the two
-  /// can be tuned independently if needed.
+  /// url change it produced.
   private static let recentBackForwardWindow: TimeInterval = 0.5
 
   /// Navigate back via the live `WKBackForwardList` and mark the
   /// pane as having just initiated back/forward, so the url observer
   /// can apply the cross-launch SPA reload fix if the destination is
   /// a restored entry. Callers (URL bar button, menu action, IPC
-  /// bridge) should go through this rather than touching
-  /// `webView.goBack()` directly; the ⌘←/⌘→ monitor uses
-  /// ``noteNativeBackForwardPressed(isBack:)`` instead because WebKit
-  /// drives the actual navigation in that path.
+  /// bridge, ⌘← / ⌘→) should go through this rather than touching
+  /// `webView.goBack()` directly.
   public func goBack() {
     // A suspended pane has no live web view (just the placeholder), so
     // route through `goToHistory`, which resumes and loads the previous
@@ -1080,20 +1040,6 @@ public final class BrowserPaneView: NSView, WKNavigationDelegate, WKUIDelegate {
         // never reaches `decidePolicyFor` — records as an ordinary
         // link instead of inheriting this navigation's type.
         self.pendingTransition = .link
-        // Pair a recent ⌘← / ⌘→ keypress with this url change to
-        // surface the matching toast. Covers both full back/forward
-        // (where `decidePolicyFor` saw `.backForward`) and SPA same-
-        // document popstate (where it didn't). Expire stale markers
-        // unconditionally so a press that produced no navigation
-        // doesn't paint the next unrelated nav as back/forward.
-        if let pending = self.pendingNativeNavDirection {
-          self.pendingNativeNavDirection = nil
-          if Date().timeIntervalSince(pending.at)
-            < Self.nativeBackForwardToastWindow
-          {
-            self.onNativeBackForward?(pending.isBack)
-          }
-        }
         // SPA same-document back/forward into a previous-session entry
         // updates the URL via popstate but leaves the DOM untouched —
         // the fresh document has no SPA JS state to react. When the
