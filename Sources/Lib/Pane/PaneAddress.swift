@@ -214,12 +214,19 @@ public struct PaneAddress: Equatable, Sendable, CustomStringConvertible {
   ///
   /// Touches the filesystem, so it belongs at the routing sites rather
   /// than in the pure parsing path.
-  public static func fileRoute(_ url: URL) -> FileRoute {
+  ///
+  /// `launchingPackages` sends a package (`.app` and the like) to the app
+  /// that owns it, as Finder's double-click and `/usr/bin/open` do,
+  /// instead of listing its contents.
+  public static func fileRoute(_ url: URL, launchingPackages: Bool = false) -> FileRoute {
     let resolved = url.resolvingSymlinksInPath()
     let path = resolved.path(percentEncoded: false)
     var isDirectory: ObjCBool = false
     guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) else {
       return .missing(resolved)
+    }
+    if launchingPackages && FinderPaneView.isPackage(resolved) {
+      return .externalOpen(resolved)
     }
     if isDirectory.boolValue {
       return .pane(.finder(path: path))

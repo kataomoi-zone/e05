@@ -47,6 +47,8 @@ case "$arg" in
         ;;
 esac
 
+# A package (`.app` and the like) is a directory too; the host launches
+# it rather than listing it.
 if [[ -d "$arg" ]]; then
     exec "$e05_cli" open "$(cd -- "$arg" && pwd)"
 fi

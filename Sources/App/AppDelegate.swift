@@ -508,8 +508,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // Same routing as a path typed into the URL bar
         // (`handleURLBarNavigate`): directories open as finder panes,
         // renderable files as browser panes, everything else goes to the
-        // app that owns it.
-        switch PaneAddress.fileRoute(url) {
+        // app that owns it. Except packages: the terminal's `open` shim
+        // lands here, and `open Some.app` has to launch it.
+        switch PaneAddress.fileRoute(url, launchingPackages: true) {
         case .pane(let addr):
           address = addr
         case .externalOpen(let target):

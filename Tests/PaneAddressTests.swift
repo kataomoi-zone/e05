@@ -565,6 +565,18 @@ struct PaneAddressTests {
     }
   }
 
+  @Test("fileRoute lists a package unless asked to launch it")
+  func fileRoutePackage() throws {
+    let dir = try TemporaryDirectory()
+    let app = dir.url.appendingPathComponent("Some.app")
+    try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+    #expect(PaneAddress.fileRoute(app) == .pane(.finder(path: app.path(percentEncoded: false))))
+    #expect(PaneAddress.fileRoute(app, launchingPackages: true) == .externalOpen(app))
+    #expect(
+      PaneAddress.fileRoute(dir.url, launchingPackages: true)
+        == .pane(.finder(path: dir.resolvedPath)))
+  }
+
   @Test("fileRoute reports a path that isn't there")
   func fileRouteMissing() throws {
     let dir = try TemporaryDirectory()
