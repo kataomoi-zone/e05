@@ -624,7 +624,8 @@ extension PaneContainerViewController {
     if pane.address.requiresContentSwitch(to: newAddress) {
       // Cross-type: build a fresh PaneModel for the new kind and
       // splice it into the column at the same index.
-      replacePane(pane, with: makePane(address: newAddress))
+      replacePane(
+        pane, with: makePane(address: newAddress, dependencies: .init(initialTransition: .typed)))
     } else {
       // Same type: navigate in place
       // Browser → browser: load new URL. Terminal → terminal: no-op

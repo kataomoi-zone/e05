@@ -52,6 +52,10 @@ public struct PaneDependencies {
   /// the pane — performs the initial navigation. Only meaningful for
   /// browser panes.
   public var openerConfiguration: WKWebViewConfiguration?
+  /// How the history records the pane's first page. A URL the user
+  /// typed is `.typed`, which weighs far more in suggestion ranking
+  /// than a page opened for them. Only meaningful for browser panes.
+  public var initialTransition: VisitTransition
 
   /// Working directory to launch a restored terminal pane in, passed
   /// to ``GhosttyTerminalView`` as its surface launch dir. Only
@@ -74,6 +78,7 @@ public struct PaneDependencies {
     initialTitle: String? = nil,
     initialInteractionState: Data? = nil,
     openerConfiguration: WKWebViewConfiguration? = nil,
+    initialTransition: VisitTransition = .other,
     terminalWorkingDirectory: String? = nil,
     terminalScrollbackPath: String? = nil,
     terminalAgentSession: TerminalAgentSession? = nil
@@ -83,6 +88,7 @@ public struct PaneDependencies {
     self.initialTitle = initialTitle
     self.initialInteractionState = initialInteractionState
     self.openerConfiguration = openerConfiguration
+    self.initialTransition = initialTransition
     self.terminalWorkingDirectory = terminalWorkingDirectory
     self.terminalScrollbackPath = terminalScrollbackPath
     self.terminalAgentSession = terminalAgentSession
@@ -438,7 +444,7 @@ public final class PaneModel {
         }
         bv.suspendInitially(url: address.url, title: initialTitle)
       } else {
-        bv.navigate(to: address.url.absoluteString)
+        bv.navigate(to: address.url.absoluteString, transition: dependencies.initialTransition)
       }
     }
   }

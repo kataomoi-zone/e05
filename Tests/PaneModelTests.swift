@@ -213,4 +213,31 @@ struct PaneModelTests {
     #expect(pane.browserView?.isSuspended == false)
     #expect(pane.browserView?.webView.isLoading == true)
   }
+
+  /// A URL typed on a start page or a terminal pane builds a new browser
+  /// pane rather than navigating one, and its visit has to reach the
+  /// history as typed all the same: typed visits carry the suggestion
+  /// ranking. Any other new pane (a link, `e05 open`) stays untyped.
+  @Test("a new pane's first page reaches the history with the transition it was built with")
+  func firstPageCarriesInitialTransition() async throws {
+    let dir = FileManager.default.temporaryDirectory
+      .appendingPathComponent("PaneModelTests-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let page = dir.appendingPathComponent("page.html")
+    try "<p>hi</p>".write(to: page, atomically: true, encoding: .utf8)
+
+    // The URL observer reports on the main queue, so the wait has to
+    // yield it rather than spin a nested run loop inside it.
+    func firstTransition(_ dependencies: PaneDependencies) async throws -> VisitTransition? {
+      let pane = PaneModel(address: PaneAddress(page), ghosttyApp: nil, dependencies: dependencies)
+      var seen: VisitTransition?
+      pane.browserView?.onURLChange = { _, transition in seen = seen ?? transition }
+      for _ in 0..<250 where seen == nil { try await Task.sleep(for: .milliseconds(20)) }
+      return seen
+    }
+
+    #expect(try await firstTransition(.init(initialTransition: .typed)) == .typed)
+    #expect(try await firstTransition(.init()) == .other)
+  }
 }
