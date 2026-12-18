@@ -86,6 +86,8 @@ public enum ShortcutCategory: String, CaseIterable, Identifiable, Sendable {
         "focus_up",
         "next_pane",
         "prev_pane",
+      ] + (1...8).map { "focus_column_\($0)" } + [
+        "focus_column_last",
         "move_column_left",
         "move_column_right",
         "move_pane_down",
@@ -171,7 +173,7 @@ public enum ShortcutCategory: String, CaseIterable, Identifiable, Sendable {
         "workspace_close",
         "workspace_next",
         "workspace_prev",
-      ]
+      ] + (1...8).map { "workspace_select_\($0)" } + ["workspace_select_last"]
     ),
   ]
 

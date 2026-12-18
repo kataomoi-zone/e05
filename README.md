@@ -58,6 +58,7 @@ The bindings below are the **defaults** — remap, clear, or reset any of them i
 |---|---|---|
 | Pane focus | `⌥⌃ H` / `L` / `J` / `K` | Move focus left / right / down / up |
 | | `⌃ Tab` / `⌃⇧ Tab` | Next / previous pane (cycle) |
+| | `⌘ 1`–`⌘ 8` / `⌘ 9` | Focus that column / the last column |
 | Pane order | `⌥⌃⇧ H` / `L` | Move column left / right |
 | | `⌥⌃⇧ J` / `K` | Move pane down / up within column |
 | New pane | `⌘ T` | New start page column (`e05://start`) |
@@ -83,6 +84,7 @@ The bindings below are the **defaults** — remap, clear, or reset any of them i
 | | `⌘⇧ N` | New private workspace (also New Folder when a finder pane is focused) |
 | | `⌘⇧ W` | Close current workspace |
 | | `⌘⇧ ]` / `⌘⇧ [` | Next / previous workspace |
+| | `⌘⌥ 1`–`⌘⌥ 8` / `⌘⌥ 9` | Switch to that workspace / the last workspace |
 | Finder pane | `⌘⌫` | Move selection to Trash |
 | | `⌘⇧ .` | Toggle hidden files |
 | | (right-click) | Open, Show Package Contents, Open With, Get Info, Rename, Compress, Duplicate, Make Alias, Quick Look, Copy, Copy as Pathname, Paste, Share, Show in Finder, New Folder with Selection |

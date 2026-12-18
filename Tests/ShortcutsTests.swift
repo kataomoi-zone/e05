@@ -97,6 +97,12 @@ struct ShortcutCategoryTests {
     #expect(ShortcutCategory.category(for: "new_folder") == .finder)
     #expect(ShortcutCategory.category(for: "open_settings") == .window)
     #expect(ShortcutCategory.category(for: "workspace_new") == .workspace)
+    #expect(ShortcutCategory.category(for: "focus_column_1") == .focus)
+    #expect(ShortcutCategory.category(for: "focus_column_8") == .focus)
+    #expect(ShortcutCategory.category(for: "focus_column_last") == .focus)
+    #expect(ShortcutCategory.category(for: "workspace_select_1") == .workspace)
+    #expect(ShortcutCategory.category(for: "workspace_select_8") == .workspace)
+    #expect(ShortcutCategory.category(for: "workspace_select_last") == .workspace)
   }
 
   @Test("actions with no default chord are still listed, so one can be assigned")

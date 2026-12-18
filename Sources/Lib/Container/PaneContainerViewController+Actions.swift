@@ -829,6 +829,7 @@ extension PaneContainerViewController {
         validate: { [weak self] in ((self?.workspaces.count ?? 0) > 1, nil) }
       ),
     ]
+    result += selectWorkspaceActions() + focusColumnActions()
 
     // Dynamic workspace actions: switch / move-pane, one entry per
     // non-current workspace. Capture the workspace id at registration
@@ -928,6 +929,47 @@ extension PaneContainerViewController {
     case .output: label = "Copy Last Command Output"
     }
     showToast(label)
+  }
+
+  /// ⌥⌘1…⌥⌘8 go to that workspace and ⌥⌘9 to the last, as a browser's
+  /// ⌘9 goes to its last tab however many there are.
+  private func selectWorkspaceActions() -> [Action] {
+    (1...9).map { n in
+      let isLast = n == 9
+      return Action(
+        id: isLast ? "workspace_select_last" : "workspace_select_\(n)",
+        title: isLast ? "Switch to Last Workspace" : "Switch to Workspace \(n)",
+        keyEquivalent: "\(n)",
+        modifierMask: [.command, .option],
+        handler: { [weak self] in
+          guard let self else { return }
+          self.switchWorkspace(to: isLast ? self.workspaces.count - 1 : n - 1)
+        },
+        validate: { [weak self] in
+          guard let self else { return (false, nil) }
+          return (isLast ? self.workspaces.count > 1 : self.workspaces.count >= n, nil)
+        }
+      )
+    }
+  }
+
+  /// ⌘1…⌘8 focus that column and ⌘9 the last, the column standing in
+  /// for a browser tab.
+  private func focusColumnActions() -> [Action] {
+    (1...9).map { n in
+      let isLast = n == 9
+      return Action(
+        id: isLast ? "focus_column_last" : "focus_column_\(n)",
+        title: isLast ? "Focus Last Column" : "Focus Column \(n)",
+        keyEquivalent: "\(n)",
+        handler: { [weak self] in self?.focusColumn(at: isLast ? nil : n - 1) },
+        validate: { [weak self] in
+          guard let self else { return (false, nil) }
+          return (isLast ? !self.columns.isEmpty : self.columns.count >= n, nil)
+        },
+        separatorBefore: n == 1
+      )
+    }
   }
 
   private func setWidthAction(

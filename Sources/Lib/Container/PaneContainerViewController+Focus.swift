@@ -255,6 +255,17 @@ extension PaneContainerViewController {
     showToast("Focus Down")
   }
 
+  /// Focus the column `index` places from the left, or the rightmost
+  /// one when `index` is nil — a browser's ⌘1…⌘8 / ⌘9 tab chords, with
+  /// the column as the tab. Lands on the pane the column last had.
+  public func focusColumn(at index: Int?) {
+    let target = index ?? columns.count - 1
+    guard let column = columns[safe: target], !column.panes.isEmpty else { return }
+    reclaimMainWindowKey()
+    setFocus(columnIndex: target, paneIndex: column.focusedPaneIndex)
+    showToast(index == nil ? "Focus Last Column" : "Focus Column \(target + 1)")
+  }
+
   /// Advance focus across every pane in the current workspace, treating
   /// the column / pane grid as one flat sequence: walk down the panes
   /// of a column first, then jump to the top of the next column, and
