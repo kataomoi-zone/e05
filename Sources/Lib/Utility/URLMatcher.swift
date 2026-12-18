@@ -51,9 +51,16 @@ public enum URLMatcher {
   /// underscore that pages and titles tokenise on visually, and
   /// `|` because page titles often use it as a section delimiter
   /// (e.g. `Title | Site Name`).
-  private static let wordSeparators: Set<Character> = [
-    ".", "/", "-", "_", " ", "?", "=", "&", "#", ":", ",", "+", "@", "|",
-  ]
+  fileprivate static func isWordSeparator(_ byte: UInt8) -> Bool {
+    switch byte {
+    case UInt8(ascii: "."), UInt8(ascii: "/"), UInt8(ascii: "-"), UInt8(ascii: "_"),
+      UInt8(ascii: " "), UInt8(ascii: "?"), UInt8(ascii: "="), UInt8(ascii: "&"),
+      UInt8(ascii: "#"), UInt8(ascii: ":"), UInt8(ascii: ","), UInt8(ascii: "+"),
+      UInt8(ascii: "@"), UInt8(ascii: "|"):
+      true
+    default: false
+    }
+  }
 
   /// Score for a match at the absolute start of a non-URL haystack
   /// (a title that begins with the query) or right after `://`. The
@@ -101,9 +108,11 @@ public enum URLMatcher {
     var urlRanges: [Range<Int>] = []
 
     for rawToken in rawTokens {
-      let token = smartCase ? rawToken : rawToken.lowercased()
-      let titleHit = bestMatch(needle: token, haystack: titleChars, urlMeta: nil)
-      let urlHit = bestMatch(needle: token, haystack: urlChars, urlMeta: urlMeta)
+      let token = Array(smartCase ? rawToken : rawToken.lowercased())
+      let titleHit = bestMatch(
+        needle: token, scoreLength: token.count, haystack: titleChars, urlMeta: nil)
+      let urlHit = bestMatch(
+        needle: token, scoreLength: token.count, haystack: urlChars, urlMeta: urlMeta)
 
       if titleHit == nil && urlHit == nil {
         continue
@@ -123,29 +132,93 @@ public enum URLMatcher {
   }
 
   /// Rank `items` against `query`, dropping non-matches and
-  /// returning the survivors paired with their match. Stable on
+  /// returning the survivors paired with their score. Stable on
   /// ties: items with equal scores keep their input order.
+  ///
+  /// `haystack` hands over each item's text already lowered to bytes,
+  /// so a pool kept across keystrokes is scored without converting a
+  /// single string. A query with an uppercase letter is matched case
+  /// for case and goes through ``match(query:title:url:)`` instead.
   public static func rank<T>(
     query: String,
     items: [T],
-    title: (T) -> String,
-    url: (T) -> String
-  ) -> [(item: T, match: URLMatch)] {
-    var scored: [(originalIndex: Int, item: T, match: URLMatch)] = []
-    scored.reserveCapacity(items.count)
+    haystack: (T) -> Haystack
+  ) -> [(item: T, score: Int)] {
+    let rawTokens = query.split(whereSeparator: { $0.isWhitespace })
+    let smartCase = rawTokens.contains { $0.contains(where: { $0.isUppercase }) }
+    let tokens = rawTokens.map { Token(String($0).lowercased()) }
+    var scored: [(originalIndex: Int, item: T, score: Int)] = []
     for (index, item) in items.enumerated() {
-      guard let match = match(query: query, title: title(item), url: url(item)) else {
-        continue
+      let stack = haystack(item)
+      // A match case for case is also a match ignoring case, so the
+      // byte scan rules out most of the pool before the slow one runs.
+      guard var score = score(tokens: tokens, in: stack) else { continue }
+      if smartCase {
+        guard let exact = match(query: query, title: stack.title, url: stack.url) else { continue }
+        score = exact.score
       }
-      scored.append((index, item, match))
+      scored.append((index, item, score))
     }
     scored.sort { lhs, rhs in
-      if lhs.match.score != rhs.match.score {
-        return lhs.match.score > rhs.match.score
+      if lhs.score != rhs.score {
+        return lhs.score > rhs.score
       }
       return lhs.originalIndex < rhs.originalIndex
     }
-    return scored.map { ($0.item, $0.match) }
+    return scored.map { ($0.item, $0.score) }
+  }
+
+  /// A candidate's title and URL, lowered once into UTF-8 for
+  /// ``rank(query:items:haystack:)``. Every word separator is ASCII, and
+  /// a UTF-8 continuation byte never equals an ASCII one, so a byte scan
+  /// finds the same word starts as a scan over characters.
+  public struct Haystack: Sendable {
+    public let title: String
+    public let url: String
+    fileprivate let titleBytes: [UInt8]
+    fileprivate let urlBytes: [UInt8]
+    fileprivate let urlMeta: URLMeta
+
+    public init(title: String, url: String) {
+      self.title = title
+      self.url = url
+      titleBytes = URLMatcher.matchBytes(title)
+      urlBytes = URLMatcher.matchBytes(url)
+      urlMeta = URLMeta(haystack: urlBytes)
+    }
+  }
+
+  private struct Token {
+    let bytes: [UInt8]
+    /// Characters, not bytes: a match adds its length in characters to
+    /// the score, as ``match(query:title:url:)`` does.
+    let length: Int
+    init(_ text: String) {
+      bytes = URLMatcher.matchBytes(text)
+      length = text.count
+    }
+  }
+
+  /// `text` lowered and in one Unicode form, so two spellings of the
+  /// same characters — `が` typed through an input method, `か` plus a
+  /// combining mark in a macOS file name — compare equal byte for byte,
+  /// as they do as `Character`s.
+  fileprivate static func matchBytes(_ text: String) -> [UInt8] {
+    Array(text.lowercased().precomposedStringWithCanonicalMapping.utf8)
+  }
+
+  private static func score(tokens: [Token], in stack: Haystack) -> Int? {
+    guard !tokens.isEmpty else { return 0 }
+    var total = 0
+    for token in tokens {
+      let titleHit = bestMatch(
+        needle: token.bytes, scoreLength: token.length, haystack: stack.titleBytes, urlMeta: nil)
+      let urlHit = bestMatch(
+        needle: token.bytes, scoreLength: token.length, haystack: stack.urlBytes,
+        urlMeta: stack.urlMeta)
+      total += max(titleHit?.score ?? 0, urlHit?.score ?? 0)
+    }
+    return total > 0 ? total : nil
   }
 
   // MARK: - Internals
@@ -158,13 +231,13 @@ public enum URLMatcher {
   /// Cached structural information about a URL haystack so the
   /// matcher can score host vs path positions and skip TLD label
   /// matches without re-scanning the string per token.
-  private struct URLMeta {
+  fileprivate struct URLMeta: Sendable {
     /// Index right after `://`, or 0 when the haystack carries no
     /// scheme. The host (or whatever begins the URL) starts here.
     let hostStart: Int
-    /// Index of the first character past the host: the `/` `?` `#`
-    /// or `:` (port) that ends the host portion, or `chars.count`
-    /// when the URL is host-only.
+    /// Index of the first unit past the host: the `/` `?` `#` or `:`
+    /// (port) that ends the host portion, or the haystack's count when
+    /// the URL is host-only.
     let hostEnd: Int
     /// Start index of the host's last `.label` — the TLD by simple
     /// heuristic. Word-start matching at this index is suppressed so
@@ -172,20 +245,15 @@ public enum URLMatcher {
     /// `nil` when the host has no `.` or the TLD slot is empty.
     let tldStart: Int?
 
-    init(haystack: [Character]) {
+    init<Unit: MatchUnit>(haystack: [Unit]) {
       var schemeEnd = 0
       let count = haystack.count
       // `://` finder. Bounded by count - 2 to avoid overshooting
       // when the haystack is shorter than three characters.
       if count >= 3 {
-        for i in 0...(count - 3) {
-          if haystack[i] == ":",
-            haystack[i + 1] == "/",
-            haystack[i + 2] == "/"
-          {
-            schemeEnd = i + 3
-            break
-          }
+        for i in 0...(count - 3) where Self.isSchemeEnd(haystack, at: i + 3) {
+          schemeEnd = i + 3
+          break
         }
       }
       self.hostStart = schemeEnd
@@ -193,7 +261,7 @@ public enum URLMatcher {
       var hostEnd = count
       for i in schemeEnd..<count {
         let c = haystack[i]
-        if c == "/" || c == "?" || c == "#" || c == ":" {
+        if c == .slash || c == .question || c == .hash || c == .colon {
           hostEnd = i
           break
         }
@@ -202,11 +270,9 @@ public enum URLMatcher {
 
       var lastDot: Int?
       if schemeEnd < hostEnd {
-        for i in (schemeEnd..<hostEnd).reversed() {
-          if haystack[i] == "." {
-            lastDot = i
-            break
-          }
+        for i in (schemeEnd..<hostEnd).reversed() where haystack[i] == .dot {
+          lastDot = i
+          break
         }
       }
       if let dot = lastDot, dot + 1 < hostEnd {
@@ -215,31 +281,37 @@ public enum URLMatcher {
         self.tldStart = nil
       }
     }
+
+    /// Whether `://` ends right before `index`.
+    static func isSchemeEnd<Unit: MatchUnit>(_ haystack: [Unit], at index: Int) -> Bool {
+      index >= 3 && haystack[index - 3] == .colon && haystack[index - 2] == .slash
+        && haystack[index - 1] == .slash
+    }
   }
 
-  private static func bestMatch(
-    needle: String, haystack: [Character], urlMeta: URLMeta?
+  /// `needle` against `haystack`, both in the same units. `scoreLength`
+  /// is the needle's length in characters, which is what a match adds
+  /// to its score whatever the units are.
+  private static func bestMatch<Unit: MatchUnit>(
+    needle: [Unit], scoreLength: Int, haystack: [Unit], urlMeta: URLMeta?
   ) -> Hit? {
-    guard !needle.isEmpty else { return nil }
-    let needleChars = Array(needle)
-    let needleLen = needleChars.count
-    guard haystack.count >= needleLen else { return nil }
+    let needleLen = needle.count
+    guard needleLen > 0, haystack.count >= needleLen else { return nil }
 
     var best: Hit?
     var i = 0
+    let first = needle[0]
     while i <= haystack.count - needleLen {
-      let isWordStart: Bool
-      if i == 0 {
-        isWordStart = true
-      } else if urlMeta != nil, i >= 3,
-        haystack[i - 3] == ":",
-        haystack[i - 2] == "/",
-        haystack[i - 1] == "/"
-      {
-        isWordStart = true
-      } else {
-        isWordStart = wordSeparators.contains(haystack[i - 1])
+      // Most positions fail on their first unit; skip the word-start
+      // test for them.
+      guard haystack[i] == first else {
+        i += 1
+        continue
       }
+      let isWordStart =
+        i == 0
+        || (urlMeta != nil && URLMeta.isSchemeEnd(haystack, at: i))
+        || haystack[i - 1].isWordSeparator
 
       // TLD positions are word-start by punctuation but excluded
       // from matching so common short suffixes don't dominate the
@@ -248,18 +320,13 @@ public enum URLMatcher {
 
       if isWordStart, !isTLD {
         var matched = true
-        for j in 0..<needleLen {
-          if haystack[i + j] != needleChars[j] {
-            matched = false
-            break
-          }
+        for j in 0..<needleLen where haystack[i + j] != needle[j] {
+          matched = false
+          break
         }
         if matched {
-          let position = positionScore(
-            haystack: haystack, start: i, urlMeta: urlMeta
-          )
           let candidate = Hit(
-            score: position + needleLen,
+            score: positionScore(start: i, urlMeta: urlMeta) + scoreLength,
             range: i..<(i + needleLen)
           )
           if best == nil || candidate.score > best!.score {
@@ -272,9 +339,7 @@ public enum URLMatcher {
     return best
   }
 
-  private static func positionScore(
-    haystack: [Character], start: Int, urlMeta: URLMeta?
-  ) -> Int {
+  private static func positionScore(start: Int, urlMeta: URLMeta?) -> Int {
     if let meta = urlMeta {
       if start == meta.hostStart, meta.hostStart > 0 {
         return scoreHostStart
@@ -291,5 +356,37 @@ public enum URLMatcher {
       return scorePrefix
     }
     return scoreTitleWordStart
+  }
+}
+
+/// What the matcher scans: characters when it reports ranges for
+/// highlighting, UTF-8 bytes when it only ranks.
+private protocol MatchUnit: Equatable {
+  static var dot: Self { get }
+  static var slash: Self { get }
+  static var colon: Self { get }
+  static var question: Self { get }
+  static var hash: Self { get }
+  var isWordSeparator: Bool { get }
+}
+
+extension UInt8: MatchUnit {
+  static var dot: UInt8 { UInt8(ascii: ".") }
+  static var slash: UInt8 { UInt8(ascii: "/") }
+  static var colon: UInt8 { UInt8(ascii: ":") }
+  static var question: UInt8 { UInt8(ascii: "?") }
+  static var hash: UInt8 { UInt8(ascii: "#") }
+  var isWordSeparator: Bool { URLMatcher.isWordSeparator(self) }
+}
+
+extension Character: MatchUnit {
+  static var dot: Character { "." }
+  static var slash: Character { "/" }
+  static var colon: Character { ":" }
+  static var question: Character { "?" }
+  static var hash: Character { "#" }
+  var isWordSeparator: Bool {
+    guard let ascii = asciiValue else { return false }
+    return URLMatcher.isWordSeparator(ascii)
   }
 }

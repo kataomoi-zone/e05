@@ -79,10 +79,29 @@ public struct Suggestion: Equatable {
     inputBoosts: [String: Int] = [:],
     maxResults: Int = 8  // keep in sync with SuggestionListView.maxVisibleRows
   ) -> [Suggestion] {
+    rank(
+      query: query,
+      prepared: candidates.map { ($0, URLMatcher.Haystack(title: $0.title, url: $0.url)) },
+      bookmarkBonus: bookmarkBonus, frecencyByURL: frecencyByURL, inputBoosts: inputBoosts,
+      maxResults: maxResults)
+  }
+
+  /// ``rank(query:candidates:bookmarkBonus:frecencyByURL:inputBoosts:maxResults:)``
+  /// over candidates whose haystacks were prepared ahead of the
+  /// keystroke, as the URL bar's history pool is.
+  public static func rank(
+    query: String,
+    prepared candidates: [(Suggestion, URLMatcher.Haystack)],
+    bookmarkBonus: Int = 100,
+    frecencyByURL: [String: Int] = [:],
+    inputBoosts: [String: Int] = [:],
+    maxResults: Int = 8
+  ) -> [Suggestion] {
     if query.isEmpty {
       // No query → no matcher score. Pure ordering by bookmark
       // status and frecency, capped at `maxResults`.
-      let scored = candidates.enumerated().map { index, item -> (Suggestion, Int, Int) in
+      let scored = candidates.enumerated().map { index, pair -> (Suggestion, Int, Int) in
+        let item = pair.0
         let total =
           (item.isBookmark ? bookmarkBonus : 0)
           + Frecency.rankingContribution(raw: frecencyByURL[item.url] ?? 0)
@@ -98,12 +117,7 @@ public struct Suggestion: Equatable {
         .map { $0.0 }
     }
 
-    let ranked = URLMatcher.rank(
-      query: query,
-      items: candidates,
-      title: { $0.title },
-      url: { $0.url }
-    )
+    let ranked = URLMatcher.rank(query: query, items: candidates, haystack: { $0.1 })
     struct Scored {
       let item: Suggestion
       let matchScore: Int
@@ -114,12 +128,13 @@ public struct Suggestion: Equatable {
       var total: Int { matchScore + bookmarkBonus + frecency + inputBoost }
     }
     let scored: [Scored] = ranked.enumerated().map { index, pair in
-      Scored(
-        item: pair.item,
-        matchScore: pair.match.score,
-        bookmarkBonus: pair.item.isBookmark ? bookmarkBonus : 0,
-        frecency: Frecency.rankingContribution(raw: frecencyByURL[pair.item.url] ?? 0),
-        inputBoost: inputBoosts[pair.item.url] ?? 0,
+      let item = pair.item.0
+      return Scored(
+        item: item,
+        matchScore: pair.score,
+        bookmarkBonus: item.isBookmark ? bookmarkBonus : 0,
+        frecency: Frecency.rankingContribution(raw: frecencyByURL[item.url] ?? 0),
+        inputBoost: inputBoosts[item.url] ?? 0,
         order: index)
     }
     let ordered = scored.sorted { lhs, rhs in

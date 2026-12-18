@@ -126,9 +126,37 @@ struct URLMatcherTests {
     ]
     let result = URLMatcher.rank(
       query: "alpha", items: items,
-      title: { $0.title }, url: { $0.url }
+      haystack: { URLMatcher.Haystack(title: $0.title, url: $0.url) }
     )
     #expect(result[0].item.url == "https://a.com/alpha")
     #expect(result[1].item.url == "https://b.com/alpha")
+  }
+
+  /// Ranking scans bytes and highlighting scans characters; a row that
+  /// scored one way and lit up another would show the wrong reason for
+  /// its place in the list.
+  @Test(
+    "ranking scores a candidate as the highlighting match does",
+    arguments: [
+      ("git", "GitHub", "https://github.com/"),
+      ("hub", "GitHub", "https://github.com/"),
+      ("gist hub", "Gists", "https://gist.github.com/x"),
+      ("co", "Company", "https://example.com/co-op"),
+      ("ニュース", "今日のニュース | サイト", "https://news.example.jp/ニュース"),
+      ("サイト", "今日のニュース | サイト", "https://example.jp/"),
+      ("café", "Café Menu", "https://example.fr/caf%C3%A9"),
+      ("zz", "GitHub", "https://github.com/"),
+      ("Git", "GitHub", "https://github.com/"),
+      ("docs swift", "Swift Docs", "https://docs.swift.org/x?q=1#frag"),
+      // A composed `ガ` typed through an input method against the
+      // decomposed one a macOS file name carries.
+      ("\u{30AC}", "\u{30AB}\u{3099}", "https://example.jp/"),
+      // A plain `e` is not the start of an accented one.
+      ("e", "E\u{301}cole", "https://x.fr/"),
+    ])
+  func rankScoreMatchesHighlightScore(query: String, title: String, url: String) {
+    let ranked = URLMatcher.rank(
+      query: query, items: [0], haystack: { _ in URLMatcher.Haystack(title: title, url: url) })
+    #expect(ranked.first?.score == URLMatcher.match(query: query, title: title, url: url)?.score)
   }
 }
