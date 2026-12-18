@@ -92,13 +92,16 @@ extension PaneContainerViewController {
 
     // Bookmarks first, deduped by canonical key; track the keys so a
     // page that's already starred is dropped from the history pass and
-    // appears once, as a bookmark.
+    // appears once, as a bookmark — carrying its visits, so a bookmark
+    // in daily use outranks one never opened.
     var seenKeys: Set<String> = []
     var candidates: [(Suggestion, URLMatcher.Haystack)] = []
+    var frecencyByURL = history.frecencyByURL
     for entry in bookmarkEntries {
       guard let url = entry.url, !Self.isErrorTitle(entry.title) else { continue }
       let key = URLCanonicalizer.canonicalKey(url) ?? url
       guard seenKeys.insert(key).inserted else { continue }
+      frecencyByURL[url] = history.frecencyByKey[key]
       candidates.append(
         (
           Suggestion(url: url, title: entry.title, isBookmark: true),
@@ -113,7 +116,7 @@ extension PaneContainerViewController {
     var results = Suggestion.rank(
       query: query,
       prepared: candidates,
-      frecencyByURL: history.frecencyByURL,
+      frecencyByURL: frecencyByURL,
       inputBoosts: inputBoosts
     )
 

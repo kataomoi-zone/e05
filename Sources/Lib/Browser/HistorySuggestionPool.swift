@@ -18,6 +18,9 @@ final class HistorySuggestionPool {
   struct Contents {
     let entries: [Entry]
     let frecencyByURL: [String: Int]
+    /// The same scores by canonical key, for a bookmark whose URL is
+    /// spelled differently from the visits it stands for.
+    let frecencyByKey: [String: Int]
   }
 
   /// The frecency a site's pages must add up to before its front page
@@ -72,6 +75,7 @@ final class HistorySuggestionPool {
   static func build(from aggregated: [BrowsingHistory.AggregatedEntry], now: Date) -> Contents {
     var entries: [Entry] = []
     var frecencyByURL: [String: Int] = [:]
+    var frecencyByKey: [String: Int] = [:]
     // Typing a site's name is how a site is gone back to, whichever of
     // its pages was read last time. So every page's score also counts
     // for its site's front page, and a site used often enough has its
@@ -91,6 +95,7 @@ final class HistorySuggestionPool {
       let score = Frecency.score(
         visits: entry.visits, typedVisits: entry.typedVisits, lastVisit: entry.lastVisit, now: now)
       frecencyByURL[entry.url] = score
+      frecencyByKey[entry.key] = score
       guard let site = frontPage(of: entry.url) else { continue }
       let siteKey = URLCanonicalizer.canonicalKey(site) ?? site
       if sites[siteKey] == nil { siteOrder.append(siteKey) }
@@ -100,6 +105,7 @@ final class HistorySuggestionPool {
       guard let site = sites[siteKey] else { continue }
       if let visited = urlByKey[siteKey] {
         frecencyByURL[visited] = site.score
+        frecencyByKey[siteKey] = site.score
       } else if site.score >= minimumUnvisitedFrontPageScore {
         entries.append(
           Entry(
@@ -107,9 +113,10 @@ final class HistorySuggestionPool {
             key: siteKey,
             haystack: URLMatcher.Haystack(title: "", url: site.url)))
         frecencyByURL[site.url] = site.score
+        frecencyByKey[siteKey] = site.score
       }
     }
-    return Contents(entries: entries, frecencyByURL: frecencyByURL)
+    return Contents(entries: entries, frecencyByURL: frecencyByURL, frecencyByKey: frecencyByKey)
   }
 
   /// `https://host/` for a web page's URL; nil for anything else.

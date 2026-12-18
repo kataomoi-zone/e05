@@ -84,4 +84,18 @@ struct HistorySuggestionPoolTests {
     let urls = HistorySuggestionPool(history: history).contents().entries.map(\.suggestion.url)
     #expect(urls == ["https://accounts.example.com/signin?next=x"])
   }
+
+  /// A bookmark is often saved under another spelling of a page the
+  /// history knows (`www.`, a trailing slash); its visits still count.
+  @Test("scores are also found by canonical key")
+  func scoresByCanonicalKey() {
+    let history = BrowsingHistory(inMemory: true)
+    history.deleteAll()
+    history.recordVisit(url: "https://example.com/docs", title: "Docs")
+    history.recordVisit(url: "https://example.com/blog", title: "Blog")
+    history.recordVisit(url: "https://example.com/docs", title: "Docs")
+    let contents = HistorySuggestionPool(history: history).contents()
+    let key = URLCanonicalizer.canonicalKey("https://www.example.com/docs/")
+    #expect(key.flatMap { contents.frecencyByKey[$0] } == 2)
+  }
 }
