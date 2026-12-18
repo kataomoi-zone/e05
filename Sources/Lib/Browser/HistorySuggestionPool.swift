@@ -20,6 +20,12 @@ final class HistorySuggestionPool {
     let frecencyByURL: [String: Int]
   }
 
+  /// The frecency a site's pages must add up to before its front page
+  /// is offered without having been visited — about ten recent visits.
+  /// Below it are sites passed through once (a sign-in, a redirect),
+  /// whose front page would only push real pages down the list.
+  static let minimumUnvisitedFrontPageScore = 10
+
   /// Frecency decays with age, so a pool no visit has invalidated is
   /// still rebuilt now and then to let old pages sink.
   private static let maxAge: TimeInterval = 3600
@@ -66,6 +72,14 @@ final class HistorySuggestionPool {
   static func build(from aggregated: [BrowsingHistory.AggregatedEntry], now: Date) -> Contents {
     var entries: [Entry] = []
     var frecencyByURL: [String: Int] = [:]
+    // Typing a site's name is how a site is gone back to, whichever of
+    // its pages was read last time. So every page's score also counts
+    // for its site's front page, and a site used often enough has its
+    // front page offered even when only deeper pages were visited —
+    // which is also what lets the field complete the site's name inline.
+    var sites: [String: (url: String, score: Int)] = [:]
+    var siteOrder: [String] = []
+    var urlByKey: [String: String] = [:]
     for entry in PaneContainerViewController.foldHistoryByCanonicalKey(aggregated)
     where !PaneContainerViewController.isErrorTitle(entry.title) {
       entries.append(
@@ -73,9 +87,38 @@ final class HistorySuggestionPool {
           suggestion: Suggestion(url: entry.url, title: entry.title, isBookmark: false),
           key: entry.key,
           haystack: URLMatcher.Haystack(title: entry.title, url: entry.url)))
-      frecencyByURL[entry.url] = Frecency.score(
+      urlByKey[entry.key] = entry.url
+      let score = Frecency.score(
         visits: entry.visits, typedVisits: entry.typedVisits, lastVisit: entry.lastVisit, now: now)
+      frecencyByURL[entry.url] = score
+      guard let site = frontPage(of: entry.url) else { continue }
+      let siteKey = URLCanonicalizer.canonicalKey(site) ?? site
+      if sites[siteKey] == nil { siteOrder.append(siteKey) }
+      sites[siteKey, default: (site, 0)].score += score
+    }
+    for siteKey in siteOrder {
+      guard let site = sites[siteKey] else { continue }
+      if let visited = urlByKey[siteKey] {
+        frecencyByURL[visited] = site.score
+      } else if site.score >= minimumUnvisitedFrontPageScore {
+        entries.append(
+          Entry(
+            suggestion: Suggestion(url: site.url, title: "", isBookmark: false),
+            key: siteKey,
+            haystack: URLMatcher.Haystack(title: "", url: site.url)))
+        frecencyByURL[site.url] = site.score
+      }
     }
     return Contents(entries: entries, frecencyByURL: frecencyByURL)
+  }
+
+  /// `https://host/` for a web page's URL; nil for anything else.
+  private static func frontPage(of url: String) -> String? {
+    guard let components = URLComponents(string: url),
+      let scheme = components.scheme?.lowercased(), scheme == "https" || scheme == "http",
+      let host = components.host, !host.isEmpty
+    else { return nil }
+    let port = components.port.map { ":\($0)" } ?? ""
+    return "\(scheme)://\(host)\(port)/"
   }
 }
