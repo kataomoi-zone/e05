@@ -169,4 +169,174 @@ struct PaneURLBarTests {
     bar.acceptSuggestion(Suggestion(url: "https://k.com", title: "K", isBookmark: false))
     #expect(recordedURL == "https://k.com")
   }
+
+  /// Type `text` as the field would report it, and count the
+  /// suggestion lookups `wait` later.
+  @MainActor
+  private func lookups(
+    typing text: String, wait: Duration, dismissing: Bool = false
+  ) async throws -> Int {
+    let bar = PaneURLBar(frame: .zero)
+    var count = 0
+    bar.onTextChanged = { _, _ in
+      count += 1
+      return []
+    }
+    bar.setDisplayURL(text)
+    bar.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+    if dismissing { bar.dismissSuggestionDropdown() }
+    try await Task.sleep(for: wait)
+    return count
+  }
+
+  @Test("history suggestions follow a keystroke without waiting for a pause")
+  @MainActor func historyLookupIsImmediate() async throws {
+    // The lookup is queued on the main queue before the sleep starts, so
+    // however busy the run, it runs before the sleep's wake-up does.
+    #expect(try await lookups(typing: "git", wait: .milliseconds(30)) == 1)
+  }
+
+  @Test("a finder path lists its directory only once typing pauses")
+  @MainActor func finderPathLookupWaits() async throws {
+    let bar = PaneURLBar(frame: .zero)
+    var count = 0
+    bar.onTextChanged = { _, _ in
+      count += 1
+      return []
+    }
+    bar.setDisplayURL("e05://finder/Us")
+    bar.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+    try await Task.sleep(for: .milliseconds(30))
+    #expect(count == 0)
+    // The pause is a timer on the main run loop; give a busy test run
+    // room to get to it.
+    for _ in 0..<100 where count == 0 { try await Task.sleep(for: .milliseconds(20)) }
+    #expect(count == 1)
+  }
+
+  @Test("a lookup queued before the list was dismissed leaves it closed")
+  @MainActor func dismissalCancelsQueuedLookup() async throws {
+    #expect(try await lookups(typing: "git", wait: .milliseconds(30), dismissing: true) == 0)
+  }
+
+  /// Typing keys into a focused bar in an offscreen window, with a
+  /// history that knows one site.
+  @MainActor
+  private final class TypingHarness {
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 600, height: 40), styleMask: [.titled],
+      backing: .buffered, defer: false)
+    let bar = PaneURLBar(frame: NSRect(x: 0, y: 0, width: 600, height: 40))
+    /// The `rejectedCompletion` flag of each lookup, in order.
+    var rejections: [Bool] = []
+
+    init() {
+      window.isReleasedWhenClosed = false
+      window.contentView!.addSubview(bar)
+      bar.onTextChanged = { [unowned self] _, rejected in
+        rejections.append(rejected)
+        return [Suggestion(url: "https://github.com/", title: "GitHub", isBookmark: false)]
+      }
+      bar.focusURLField()
+    }
+
+    var editor: NSTextView { window.fieldEditor(false, for: nil) as! NSTextView }
+
+    /// Type `text` as one keystroke, then let the queued lookup run.
+    func type(_ text: String) async throws {
+      editor.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+      try await Task.sleep(for: .milliseconds(30))
+    }
+
+    func close() {
+      bar.dismissSuggestionDropdown()
+      window.makeFirstResponder(nil)
+      window.close()
+    }
+  }
+
+  @Test("typing on through an inline completion keeps completing")
+  @MainActor func typingThroughCompletion() async throws {
+    let harness = TypingHarness()
+    defer { harness.close() }
+    try await harness.type("g")
+    #expect(harness.editor.string == "github.com")
+    // The next key replaces the selected completion: the field is
+    // shorter than it was, but nothing typed was taken back.
+    try await harness.type("i")
+    #expect(harness.rejections == [false, false])
+    #expect(harness.editor.string == "github.com")
+  }
+
+  @Test("text still being composed by an input method is looked up but left alone")
+  @MainActor func compositionSurvivesLookup() async throws {
+    let harness = TypingHarness()
+    defer { harness.close() }
+    // The romaji stage of a Japanese input, which `github.com` extends.
+    harness.editor.setMarkedText(
+      "g", selectedRange: NSRange(location: 1, length: 0),
+      replacementRange: NSRange(location: NSNotFound, length: 0))
+    // An input method reports the change itself; this harness has none.
+    harness.bar.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+    try await Task.sleep(for: .milliseconds(30))
+    #expect(harness.rejections == [false])
+    #expect(harness.editor.hasMarkedText())
+    #expect(harness.editor.string == "g")
+  }
+
+  @Test("backspacing through a previewed address does not complete it again")
+  @MainActor func previewBackspaceStaysPut() async throws {
+    let harness = TypingHarness()
+    defer { harness.close() }
+    harness.bar.onTextChanged = { _, _ in
+      [
+        Suggestion(url: "https://github.com/", title: "GitHub", isBookmark: false),
+        Suggestion(url: "https://github.com/pulls", title: "Pulls", isBookmark: false),
+      ]
+    }
+    try await harness.type("gi")
+    harness.editor.doCommand(by: #selector(NSResponder.moveDown(_:)))
+    #expect(harness.editor.string == "https://github.com/pulls")
+    for _ in 0..<7 { harness.editor.deleteBackward(nil) }
+    try await Task.sleep(for: .milliseconds(30))
+    #expect(harness.editor.string == "https://github.co")
+  }
+
+  @Test("the first keystroke of an editing session is announced before its lookup")
+  @MainActor func beginEditingPrecedesLookup() async throws {
+    let harness = TypingHarness()
+    defer { harness.close() }
+    var events: [String] = []
+    harness.bar.onBeginEditing = { events.append("begin") }
+    let lookup = harness.bar.onTextChanged
+    harness.bar.onTextChanged = { text, rejected in
+      events.append("lookup")
+      return lookup?(text, rejected) ?? []
+    }
+    try await harness.type("g")
+    try await harness.type("i")
+    #expect(events == ["begin", "lookup", "lookup"])
+  }
+
+  @Test("backspacing an inline completion away rejects it")
+  @MainActor func backspaceRejectsCompletion() async throws {
+    let harness = TypingHarness()
+    defer { harness.close() }
+    try await harness.type("gi")
+    harness.editor.deleteBackward(nil)
+    try await Task.sleep(for: .milliseconds(30))
+    #expect(harness.rejections == [false, true])
+    #expect(harness.editor.string == "gi")
+  }
+
+  @Test("a completion the caret moved past is deleted a character at a time")
+  @MainActor func acceptedCompletionBackspaces() async throws {
+    let harness = TypingHarness()
+    defer { harness.close() }
+    try await harness.type("gi")
+    harness.editor.doCommand(by: #selector(NSResponder.moveToEndOfLine(_:)))
+    harness.editor.deleteBackward(nil)
+    try await Task.sleep(for: .milliseconds(30))
+    #expect(harness.editor.string == "github.co")
+  }
 }

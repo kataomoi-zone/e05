@@ -76,15 +76,18 @@ public final class PaneURLBar: NSView, NSTextFieldDelegate, NSMenuDelegate {
   /// boundary.
   private var currentSuggestions: [Suggestion] = []
   /// The user-typed text that produced ``currentSuggestions`` at the
-  /// last debounce fire. Compared against ``lastUserTypedText`` on
-  /// Enter to detect "the list is lagging behind the field" (= user
-  /// kept typing past the 150ms debounce window), in which case the
-  /// auto-selected URL row encodes a query a keystroke or word older
+  /// last rebuild. Compared against ``lastUserTypedText`` on Enter to
+  /// detect "the list is lagging behind the field" (= Enter landed
+  /// before the rebuild, or within a finder path's debounce), in which
+  /// case the auto-selected URL row encodes a query a keystroke or word older
   /// than the live text and the host re-classification of the live
   /// text is preferred over `acceptSuggestion`.
   private var lastBuiltSuggestionsText = ""
   private var searchDebounceTimer: Timer?
   private static let searchDebounceInterval: TimeInterval = 0.15
+  /// Bumped by every dismissal, so a rebuild queued before it finds the
+  /// list closed and leaves it so.
+  private var suggestionGeneration = 0
 
   /// Guards `controlTextDidChange` against the synthetic change our own
   /// inline-completion edit posts, which would otherwise recurse.
@@ -324,6 +327,11 @@ public final class PaneURLBar: NSView, NSTextFieldDelegate, NSMenuDelegate {
 
     setupButtons()
     setupURLField()
+    // The field editor is shared by the window, so it is told apart in
+    // the handler rather than observed by object.
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(fieldSelectionDidChange(_:)),
+      name: NSTextView.didChangeSelectionNotification, object: nil)
     setupZoomIndicator()
     setupExtensionsContainer()
     setupLayout()
@@ -1005,7 +1013,7 @@ public final class PaneURLBar: NSView, NSTextFieldDelegate, NSMenuDelegate {
     // suggestion panel re-anchors to the URL field's screen rect as
     // the user scrolls panes horizontally. The panel lives in screen
     // coordinates, so without this it would sit at the field's
-    // pre-scroll position until the next debounce typed-in re-runs
+    // pre-scroll position until the next keystroke re-runs
     // `positionSuggestionList`.
     if let token = scrollObserver {
       NotificationCenter.default.removeObserver(token)
@@ -1029,7 +1037,7 @@ public final class PaneURLBar: NSView, NSTextFieldDelegate, NSMenuDelegate {
     // own backing array before acting on it. No lag check here on
     // purpose: a click is the user pointing at a specific visible row,
     // so the row's URL is exactly what they asked for. The Enter path
-    // handles the typed-past-debounce case where the auto-selected row
+    // handles the typed-ahead-of-the-list case where the auto-selected row
     // may no longer reflect the live field text.
     suggestionList.onSelectIndex = { [weak self] index in
       guard let self, self.currentSuggestions.indices.contains(index) else { return }
@@ -1331,17 +1339,18 @@ public final class PaneURLBar: NSView, NSTextFieldDelegate, NSMenuDelegate {
     dismissSuggestions()
   }
 
-  /// Hide the suggestion dropdown AND cancel any debounce timer that
-  /// hasn't fired yet. Without the timer cancel, a fast
-  /// type→Enter sequence dismisses the list before the debounce
-  /// fires, then the deferred `update(items:)` un-hides the
-  /// dropdown over the page that navigation has already loaded.
+  /// Hide the suggestion dropdown AND cancel any rebuild that hasn't
+  /// run yet. Without the cancel, a fast type→Enter sequence dismisses
+  /// the list before the rebuild runs, then the deferred
+  /// `update(items:)` un-hides the dropdown over the page that
+  /// navigation has already loaded.
   /// All call sites that intend "the dropdown should stay closed"
   /// must go through here rather than `suggestionList.dismiss()`
   /// directly.
   private func dismissSuggestions() {
     searchDebounceTimer?.invalidate()
     searchDebounceTimer = nil
+    suggestionGeneration &+= 1
     suggestionList.dismiss()
     suggestionPanel?.orderOut(nil)
   }
@@ -1561,6 +1570,19 @@ public final class PaneURLBar: NSView, NSTextFieldDelegate, NSMenuDelegate {
     justBeganEditing = true
   }
 
+  /// A completion the caret moved past (→, End, a click) is the user's
+  /// text from then on, so a Backspace after it deletes rather than
+  /// counting as a key typed over the completion.
+  @objc private func fieldSelectionDidChange(_ notification: Notification) {
+    guard hadInlineCompletion, !isApplyingInlineCompletion,
+      let editor = urlField.currentEditor() as? NSTextView,
+      notification.object as AnyObject? === editor,
+      editor.selectedRange.length == 0, editor.string.count == lastFieldLength
+    else { return }
+    hadInlineCompletion = false
+    lastUserTypedText = editor.string
+  }
+
   public func controlTextDidChange(_ notification: Notification) {
     // Ignore the change our own inline-completion edit posts, or it
     // would recurse and try to complete the completion.
@@ -1572,9 +1594,12 @@ public final class PaneURLBar: NSView, NSTextFieldDelegate, NSMenuDelegate {
     // committed suggestion learns the typed prefix, and detect deletion
     // so a completion being backspaced away isn't re-applied. The first
     // change after focusing is the ⌘L all-select replacement, not a
-    // deletion, so it must not suppress the completion.
+    // deletion, so it must not suppress the completion. Nor is a key
+    // typed over a selected completion: it shortens the field, but
+    // leaves more than was typed before.
+    let typedOverCompletion = hadInlineCompletion && text.count > lastUserTypedText.count
     lastUserTypedText = text
-    let isDeletion = !justBeganEditing && text.count < lastFieldLength
+    let isDeletion = !justBeganEditing && text.count < lastFieldLength && !typedOverCompletion
     justBeganEditing = false
     // Backspacing away a just-applied completion reads as rejecting that
     // destination; the host floats a search row to the top in response.
@@ -1585,20 +1610,32 @@ public final class PaneURLBar: NSView, NSTextFieldDelegate, NSMenuDelegate {
       dismissSuggestions()
       return
     }
-    // Debounce search to avoid SQLite query on every keystroke
+    // History and bookmarks answer in a few milliseconds, so the list
+    // follows every keystroke. A finder path lists a directory on disk,
+    // which waits for the typing to pause. Either way the rebuild runs
+    // after this change notification returns, since an inline
+    // completion edits the field.
     searchDebounceTimer?.invalidate()
+    let generation = suggestionGeneration
+    let rebuild = { [weak self] in
+      // Dismissed meanwhile (Enter, Esc, blur): the list stays closed.
+      guard let self, self.suggestionGeneration == generation else { return }
+      self.rebuildSuggestions(
+        for: text, rejectedCompletion: rejectedCompletion, allowInlineCompletion: !isDeletion)
+    }
+    guard text.lowercased().hasPrefix("\(PaneAddress.internalScheme)://finder") else {
+      DispatchQueue.main.async(execute: rebuild)
+      return
+    }
     searchDebounceTimer = Timer.scheduledTimer(
       withTimeInterval: Self.searchDebounceInterval, repeats: false
-    ) { [weak self] _ in
-      DispatchQueue.main.async {
-        self?.rebuildSuggestions(
-          for: text, rejectedCompletion: rejectedCompletion, allowInlineCompletion: !isDeletion)
-      }
+    ) { _ in
+      DispatchQueue.main.async(execute: rebuild)
     }
   }
 
   /// Rebuild and show the suggestion dropdown for `text`. Shared by the
-  /// debounced text-change path and by path-completion drilling (which
+  /// text-change path and by path-completion drilling (which
   /// passes `allowInlineCompletion: false` since it already filled the
   /// field with the drilled path).
   private func rebuildSuggestions(
@@ -1624,7 +1661,7 @@ public final class PaneURLBar: NSView, NSTextFieldDelegate, NSMenuDelegate {
   /// Extend the field with the top suggestion's host suffix, selected so
   /// the next keystroke replaces it and Enter commits the top row.
   /// Skipped on deletion, during IME composition, when the user kept
-  /// typing past the debounce, or when no anchored host completion
+  /// typing before the list was rebuilt, or when no anchored host completion
   /// applies.
   private func applyInlineCompletion(typed: String, suggestions: [Suggestion], allowed: Bool) {
     guard allowed,
@@ -1719,7 +1756,7 @@ public final class PaneURLBar: NSView, NSTextFieldDelegate, NSMenuDelegate {
         let selected = currentSuggestions[index]
         if lastUserTypedText != lastBuiltSuggestionsText {
           // The list is lagging behind the live typing — the user
-          // pressed Enter past the 150ms debounce. The row was built
+          // pressed Enter before the list caught up. The row was built
           // from a query one keystroke or word older than the field,
           // so its URL-vs-search classification doesn't apply to what
           // was actually typed. Hand the live text to the host and let
@@ -1729,9 +1766,9 @@ public final class PaneURLBar: NSView, NSTextFieldDelegate, NSMenuDelegate {
           // valid one (search row built mid-typing, live text is a real
           // URL) correctly navigates instead of searching. Ambiguous
           // live text like "foo/bar" gets URL-classified by the host's
-          // looser heuristic (matches Chrome/Brave); pausing for the
-          // debounce keeps the search path (next branch). With a row
-          // preview active (↓ before Enter past the debounce), the
+          // looser heuristic (matches Chrome/Brave); once the list has
+          // caught up, the search path (next branch) applies. With a row
+          // preview active (↓ before the list caught up), the
           // field already holds the previewed URL, so the host
           // navigates to what the user could see — same outcome.
           onNavigate?(urlField.stringValue)
