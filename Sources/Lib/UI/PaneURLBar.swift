@@ -237,6 +237,8 @@ public final class PaneURLBar: NSView, NSTextFieldDelegate, NSMenuDelegate {
   public var onTextChanged: ((String, Bool) -> [Suggestion])?
   /// Called when the URL bar is clicked (for pane focus management).
   public var onClicked: (() -> Void)?
+  /// Called on the first edit of an editing session, before its lookup.
+  public var onBeginEditing: (() -> Void)?
   /// Called when user clicks the fold button.
   public var onFold: (() -> Void)?
   /// Called when the inline zoom indicator's "-" button is clicked.
@@ -1545,6 +1547,7 @@ public final class PaneURLBar: NSView, NSTextFieldDelegate, NSMenuDelegate {
   public func controlTextDidBeginEditing(_ notification: Notification) {
     // User started editing the URL field — treat as pane focus
     onClicked?()
+    onBeginEditing?()
     // Reset inline-completion / preview state for the new editing
     // session so a stale field length (from a previously completed URL)
     // doesn't misread the first keystroke and suppress completion.

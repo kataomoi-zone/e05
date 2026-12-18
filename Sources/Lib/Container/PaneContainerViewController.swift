@@ -7,6 +7,7 @@ private let logger = Logger(subsystem: LogSubsystem.app, category: "Container")
 public final class PaneContainerViewController: NSViewController {
   let ghosttyApp: GhosttyApp
   public let browsingHistory = BrowsingHistory.shared
+  lazy var historySuggestionPool = HistorySuggestionPool(history: browsingHistory)
   public let bookmarks = Bookmarks.shared
   public let downloadsStore = DownloadsStore.shared
   public let downloadsManager: DownloadsManager

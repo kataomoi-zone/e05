@@ -230,18 +230,10 @@ public final class BrowsingHistory {
 
   // MARK: - Read
 
-  /// Default cap on the aggregated-history pool the URL bar walks
-  /// through `Suggestion.rank`. Sized large enough that even
-  /// frequently-visited tail entries reach the rank step, small
-  /// enough that the per-keystroke `O(N × |query|)` substring scan
-  /// stays under the ~150ms debounce budget.
-  public static let defaultAggregatedLimit = 500
-
-  /// Get the most recent history entries deduplicated by URL,
-  /// joined with the URL's total visit count and last-visit
-  /// timestamp. The URL bar feeds these into a frecency bonus on
-  /// top of the substring-match score.
-  public func mostRecentAggregated(limit: Int = defaultAggregatedLimit) -> [AggregatedEntry] {
+  /// Every URL in the history, newest first and at most `limit` of
+  /// them (`nil` for all), joined with its visit count, typed-visit
+  /// count and last-visit time — what the URL bar ranks suggestions by.
+  public func mostRecentAggregated(limit: Int? = nil) -> [AggregatedEntry] {
     guard let db else { return [] }
     // `visit_type = 0` is `VisitTransition.typed`; counted here so
     // the ranker gets typed-visit totals in the same pass.
@@ -261,7 +253,8 @@ public final class BrowsingHistory {
       let stmt
     else { return [] }
     defer { sqlite3_finalize(stmt) }
-    sqlite3_bind_int(stmt, 1, Int32(limit))
+    // A negative LIMIT is SQLite's "no limit".
+    sqlite3_bind_int(stmt, 1, Int32(clamping: limit ?? -1))
 
     var entries: [AggregatedEntry] = []
     while sqlite3_step(stmt) == SQLITE_ROW {

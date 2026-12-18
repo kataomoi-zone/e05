@@ -205,6 +205,7 @@ extension PaneContainerViewController {
     guard pane.id == focusedPane?.id, let window = view.window, window.firstResponder === window
     else { return }
     pane.urlBar.focusURLField()
+    prepareSuggestions()
   }
 
   /// Count a strip animation as running until the returned closure is

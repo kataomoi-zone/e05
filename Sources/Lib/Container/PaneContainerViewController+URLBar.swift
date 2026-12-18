@@ -70,60 +70,50 @@ extension PaneContainerViewController {
 
   /// Search history and bookmarks for URL bar suggestions.
   ///
-  /// Collects all bookmarks plus the last 500 history entries
-  /// (deduplicated by URL with the per-URL visit count and most
-  /// recent visit time joined in), and runs the combined pool
-  /// through `Suggestion.rank` which uses `URLMatcher` (substring
-  /// + word-boundary) plus bookmark and frecency bonuses.
+  /// Collects all bookmarks plus every page in the history
+  /// (`HistorySuggestionPool`), and runs the combined pool through
+  /// `Suggestion.rank`, which matches with `URLMatcher` (word starts)
+  /// and adds bookmark and frecency bonuses.
   ///
-  /// Cost: O(B + H × |query| × avg(|url| + |title|)) where B =
-  /// bookmarks, H ≤ `BrowsingHistory.defaultAggregatedLimit`. Runs
-  /// synchronously on the main thread, acceptable under
-  /// `PaneURLBar`'s ~150ms debounce. If the history cap ever grows
-  /// meaningfully past that limit, hoist this onto a background
-  /// Task to avoid main-thread blocking while typing.
+  /// Runs on the main thread on every keystroke. The history side is
+  /// prepared ahead, so a keystroke over a year of history (about
+  /// 10,000 pages) costs a few milliseconds; the first one after the
+  /// history changes rebuilds the pool, which costs tens.
   func searchSuggestions(query: String, preferSearchTop: Bool = false) -> [Suggestion] {
     // An `e05://finder/...` query completes against the filesystem
     // instead of the history / bookmark pool.
     if let paths = finderPathSuggestions(for: query) {
       return paths
     }
-    let now = Date()
     // Folder rows in the bookmarks store have a `nil` url; suggestion
     // ranking only deals with destinations, so drop them up front.
     let bookmarkEntries = bookmarks.all().filter { !$0.isFolder }
-    // Fold history across canonical-key-equivalent URLs (trailing
-    // slash / utm / www variants) so a page reached through many of
-    // them ranks as one popular entry rather than several diluted rows.
-    let foldedHistory = Self.foldHistoryByCanonicalKey(browsingHistory.mostRecentAggregated())
+    let history = historySuggestionPool.contents()
 
     // Bookmarks first, deduped by canonical key; track the keys so a
     // page that's already starred is dropped from the history pass and
     // appears once, as a bookmark.
     var seenKeys: Set<String> = []
-    var candidates: [Suggestion] = []
+    var candidates: [(Suggestion, URLMatcher.Haystack)] = []
     for entry in bookmarkEntries {
       guard let url = entry.url, !Self.isErrorTitle(entry.title) else { continue }
       let key = URLCanonicalizer.canonicalKey(url) ?? url
       guard seenKeys.insert(key).inserted else { continue }
-      candidates.append(Suggestion(url: url, title: entry.title, isBookmark: true))
+      candidates.append(
+        (
+          Suggestion(url: url, title: entry.title, isBookmark: true),
+          URLMatcher.Haystack(title: entry.title, url: url)
+        ))
     }
-
-    var frecencyByURL: [String: Int] = [:]
-    for entry in foldedHistory where !Self.isErrorTitle(entry.title) {
-      let key = URLCanonicalizer.canonicalKey(entry.url) ?? entry.url
-      guard seenKeys.insert(key).inserted else { continue }
-      candidates.append(Suggestion(url: entry.url, title: entry.title, isBookmark: false))
-      frecencyByURL[entry.url] = Frecency.score(
-        visits: entry.visits, typedVisits: entry.typedVisits,
-        lastVisit: entry.lastVisit, now: now)
+    for entry in history.entries where !seenKeys.contains(entry.key) {
+      candidates.append((entry.suggestion, entry.haystack))
     }
 
     let inputBoosts = InputHistoryStore.shared.boosts(forQueryPrefix: query)
     var results = Suggestion.rank(
       query: query,
-      candidates: candidates,
-      frecencyByURL: frecencyByURL,
+      prepared: candidates,
+      frecencyByURL: history.frecencyByURL,
       inputBoosts: inputBoosts
     )
 
@@ -263,6 +253,8 @@ extension PaneContainerViewController {
   /// reached through many variants ranks as one popular entry;
   /// representative `url` / `title` come from the most recent visit.
   struct FoldedHistoryEntry: Equatable {
+    /// `URLCanonicalizer.canonicalKey` shared by every URL folded in.
+    let key: String
     let url: String
     let title: String
     let visits: Int
@@ -284,6 +276,7 @@ extension PaneContainerViewController {
       if let existing = byKey[key] {
         let entryIsNewer = entry.lastVisit > existing.lastVisit
         byKey[key] = FoldedHistoryEntry(
+          key: key,
           url: entryIsNewer ? entry.url : existing.url,
           title: entryIsNewer ? entry.title : existing.title,
           visits: existing.visits + entry.visits,
@@ -292,7 +285,7 @@ extension PaneContainerViewController {
         )
       } else {
         byKey[key] = FoldedHistoryEntry(
-          url: entry.url, title: entry.title, visits: entry.visits,
+          key: key, url: entry.url, title: entry.title, visits: entry.visits,
           typedVisits: entry.typedVisits, lastVisit: entry.lastVisit)
         order.append(key)
       }
@@ -801,6 +794,15 @@ extension PaneContainerViewController {
       pane.urlBar.setDisplayURL(prefill)
     }
     pane.urlBar.focusURLField()
+    prepareSuggestions()
+  }
+
+  /// Bring the history pool up to date for a new editing session. Run
+  /// when the field takes the keyboard, so the first keystroke doesn't
+  /// pay for the build, and again on that keystroke (`onBeginEditing`),
+  /// which covers a field focused by a click.
+  func prepareSuggestions() {
+    historySuggestionPool.prepare()
   }
 
   /// Toggle the global URL bar visibility. The toggle action flips

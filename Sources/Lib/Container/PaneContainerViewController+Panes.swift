@@ -928,6 +928,8 @@ extension PaneContainerViewController {
       self.toggleFold()
     }
 
+    pane.urlBar.onBeginEditing = { [weak self] in self?.prepareSuggestions() }
+
     // URL bar: fuzzy find suggestions from history + bookmarks
     pane.urlBar.onTextChanged = { [weak self] query, preferSearchTop in
       guard let self, !query.isEmpty else { return [] }
