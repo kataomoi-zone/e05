@@ -97,8 +97,10 @@ public final class BrowsingHistory {
   }
 
   /// How long a visit is retained. Older rows are pruned at startup.
-  /// 90 days matches Chromium's default history retention.
-  static let retentionDays = 90
+  /// A site visited every few months still has to come back when its
+  /// name is typed, so a year rather than Chromium's 90 days; a year of
+  /// visits is a few tens of thousands of rows.
+  static let retentionDays = 365
 
   deinit {
     if let db {
