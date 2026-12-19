@@ -685,6 +685,9 @@ public final class PaneURLBar: NSView, NSTextFieldDelegate, NSMenuDelegate {
     urlField.focusRingType = .none
     urlField.cell?.isScrollable = true
     urlField.refusesFirstResponder = true
+    // Without a content type, AutoFill's heuristics treat the field as
+    // one that may take a one-time code and set up their list under it.
+    urlField.contentType = .URL
 
     addSubview(urlField)
   }
