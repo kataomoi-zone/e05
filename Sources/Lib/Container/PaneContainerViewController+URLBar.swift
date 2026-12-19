@@ -175,22 +175,9 @@ extension PaneContainerViewController {
       results.insert(direct, at: 0)
     }
 
-    // "terminal" and "finder" are words a search engine would happily
-    // take, but typed into a pane's URL bar they name destinations this
-    // app has. High in the list, never at the top: the first row is
-    // auto-selected, and a prefix is not enough to make Return switch
-    // what kind of pane the user is looking at. The slot above belongs
-    // to the Open URL row when the input is a full address, and to the
-    // best real match otherwise.
-    let internalStart = direct == nil ? 1 : 2
-    for row in internalPaneSuggestions(query: query).reversed() {
-      results.removeAll { $0.url == row.url }
-      results.insert(row, at: min(internalStart, results.count))
-    }
-
-    // Insert a search-engine entry so the user can always search even
-    // when history/bookmarks match (Brave-style). Placed after the top
-    // few strong matches but before weaker tail results.
+    // A search-engine entry so the user can always search, even when
+    // history and bookmarks match.
+    var searchIndex: Int?
     if let searchAddr = PaneAddress.searchURL(query: query) {
       // Engine-agnostic label so the row stays correct regardless of
       // which search template the preferences point at. Spelling out
@@ -202,19 +189,24 @@ extension PaneContainerViewController {
         isBookmark: false,
         isSearch: true
       )
-      // After the user rejects an inline completion, lead with search
-      // (Brave-style) rather than re-floating the destination they just
-      // dismissed; otherwise keep search below the top few strong hits.
-      let insertAt = preferSearchTop ? 0 : min(Self.searchEntryInsertOffset, results.count)
-      results.insert(searchEntry, at: insertAt)
+      let index = Self.searchRowIndex(
+        in: results, query: query, opensTypedAddress: direct != nil,
+        learnedURLs: Set(inputBoosts.keys), completionDeclined: preferSearchTop)
+      results.insert(searchEntry, at: index)
+      searchIndex = index
     }
 
-    // Cap total output to the dropdown's visible-row budget.
-    // Suggestion.rank already applies its own cap, but the direct
-    // and search insertions push the count past it so we re-trim
-    // here to keep the list scroll-free.
-    if results.count > Self.maxSuggestionRows {
-      results = Array(results.prefix(Self.maxSuggestionRows))
+    // "terminal" and "finder" are words a search engine would happily
+    // take, but typed into a pane's URL bar they name destinations this
+    // app has. High in the list, never at the top: the first row is
+    // auto-selected, and a prefix is not enough to make Return switch
+    // what kind of pane the user is looking at. Right under the search
+    // for what was typed, or under the Open URL row or the best real
+    // match when there is no search.
+    let internalStart = searchIndex.map { $0 + 1 } ?? (direct == nil ? 1 : 2)
+    for row in internalPaneSuggestions(query: query).reversed() {
+      results.removeAll { $0.url == row.url }
+      results.insert(row, at: min(internalStart, results.count))
     }
 
     // For any suggestion whose URL is also open in another pane,
@@ -243,33 +235,53 @@ extension PaneContainerViewController {
         }
       }
       results = augmented
-      // Inserting siblings can push the list past the dropdown's
-      // visible cap; trim again so we never overflow.
-      if results.count > Self.maxSuggestionRows {
-        results = Array(results.prefix(Self.maxSuggestionRows))
-      }
     }
 
     return Self.addingPhraseRows(searchPhrases, to: results, query: query)
   }
 
-  /// `rows` with the search engine's phrases at the bottom. When the
-  /// engine is asked (`phrases` not nil, even while it has not
-  /// answered), their room is kept from the start, so phrases arriving
-  /// only ever fill it: no row already shown is pushed out or moved.
+  /// Where the search for what was typed goes among `rows`, ranked best
+  /// first. Above every page unless the page is plainly what was meant,
+  /// as in Chromium's omnibox:
+  ///
+  /// - An address names its page, so the search follows every page.
+  /// - Otherwise it follows only the pages leading the list that are
+  ///   plainly meant: the site the field is completing to, and pages
+  ///   picked before for this input. A page that merely matches the
+  ///   words stays under it, since Return takes the top row.
+  /// - Once the user has turned the field's completion down, first.
+  static func searchRowIndex(
+    in rows: [Suggestion], query: String, opensTypedAddress: Bool,
+    learnedURLs: Set<String>, completionDeclined: Bool
+  ) -> Int {
+    if completionDeclined { return 0 }
+    if opensTypedAddress || PaneAddress.fromUserInput(query) != nil { return rows.count }
+    return rows.enumerated().prefix { index, row in
+      learnedURLs.contains(row.url)
+        || (index == 0
+          && URLBarInlineCompletion.hostSuffix(forQuery: query, candidateURL: row.url) != nil)
+    }.count
+  }
+
+  /// `rows` cut to the list's height, with the search engine's phrases
+  /// at the bottom. When the engine is asked (`phrases` not nil, even
+  /// while it has not answered), their room is kept from the start, so
+  /// phrases arriving only ever fill it: no row already shown is pushed
+  /// out or moved.
   static func addingPhraseRows(
     _ phrases: [String]?, to rows: [Suggestion], query: String
   ) -> [Suggestion] {
-    guard let phrases else { return rows }
-    var kept = Array(rows.prefix(maxSuggestionRows - SearchSuggestionService.maxPhrases))
-    // Rows for panes already open can push the search for what was
-    // typed past the cut; it takes the last place instead.
+    let room = maxSuggestionRows - (phrases == nil ? 0 : SearchSuggestionService.maxPhrases)
+    var kept = Array(rows.prefix(room))
+    // The search for what was typed can sit past the cut, after the
+    // pages for an address or pushed down by rows for panes already
+    // open; it takes the last place instead.
     if let search = rows.first(where: { $0.isSearch && $0.searchPhrase == nil }),
       !kept.contains(search), !kept.isEmpty
     {
       kept[kept.count - 1] = search
     }
-    return kept + searchPhraseRows(phrases, query: query)
+    return kept + searchPhraseRows(phrases ?? [], query: query)
   }
 
   /// One page's history rolled up across canonical-key-equivalent URLs
@@ -441,12 +453,6 @@ extension PaneContainerViewController {
   /// Kept in sync with `SuggestionListView.maxVisibleRows` so the list
   /// never scrolls.
   static let maxSuggestionRows = 8
-
-  /// Position at which to insert the explicit search-engine entry into
-  /// the suggestion list, measured from the top. Placed after the top
-  /// few strong matches (Brave-style) so direct hits remain reachable
-  /// by ↓-Enter without skipping a search affordance underneath.
-  static let searchEntryInsertOffset = 3
 
   /// Built-in search engines whose `?q=` parameter is the canonical
   /// identity of the page. Two visits to such a host with different
