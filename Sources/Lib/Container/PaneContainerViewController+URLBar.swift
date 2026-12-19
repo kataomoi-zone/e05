@@ -79,7 +79,9 @@ extension PaneContainerViewController {
   /// prepared ahead, so a keystroke over a year of history (about
   /// 10,000 pages) costs a few milliseconds; the first one after the
   /// history changes rebuilds the pool, which costs tens.
-  func searchSuggestions(query: String, preferSearchTop: Bool = false) -> [Suggestion] {
+  func searchSuggestions(
+    query: String, preferSearchTop: Bool = false, searchPhrases: [String]? = nil
+  ) -> [Suggestion] {
     // An `e05://finder/...` query completes against the filesystem
     // instead of the history / bookmark pool.
     if let paths = finderPathSuggestions(for: query) {
@@ -248,7 +250,26 @@ extension PaneContainerViewController {
       }
     }
 
-    return results
+    return Self.addingPhraseRows(searchPhrases, to: results, query: query)
+  }
+
+  /// `rows` with the search engine's phrases at the bottom. When the
+  /// engine is asked (`phrases` not nil, even while it has not
+  /// answered), their room is kept from the start, so phrases arriving
+  /// only ever fill it: no row already shown is pushed out or moved.
+  static func addingPhraseRows(
+    _ phrases: [String]?, to rows: [Suggestion], query: String
+  ) -> [Suggestion] {
+    guard let phrases else { return rows }
+    var kept = Array(rows.prefix(maxSuggestionRows - SearchSuggestionService.maxPhrases))
+    // Rows for panes already open can push the search for what was
+    // typed past the cut; it takes the last place instead.
+    if let search = rows.first(where: { $0.isSearch && $0.searchPhrase == nil }),
+      !kept.contains(search), !kept.isEmpty
+    {
+      kept[kept.count - 1] = search
+    }
+    return kept + searchPhraseRows(phrases, query: query)
   }
 
   /// One page's history rolled up across canonical-key-equivalent URLs
@@ -350,6 +371,70 @@ extension PaneContainerViewController {
         return
       }
     }
+  }
+
+  /// Rows for the phrases the search engine suggested. A phrase that is
+  /// the query again is left out, and so is a phrase there is no search
+  /// URL for. At most ``SearchSuggestionService/maxPhrases``.
+  static func searchPhraseRows(_ phrases: [String], query: String) -> [Suggestion] {
+    let typed = query.trimmingCharacters(in: .whitespaces).lowercased()
+    var seen: Set<String> = [typed]
+    let rows = phrases.compactMap { phrase -> Suggestion? in
+      guard seen.insert(phrase.lowercased()).inserted,
+        let address = PaneAddress.searchURL(query: phrase)
+      else { return nil }
+      return Suggestion(
+        url: address.url.absoluteString, title: phrase, isBookmark: false, isSearch: true,
+        searchPhrase: phrase)
+    }
+    return Array(rows.prefix(SearchSuggestionService.maxPhrases))
+  }
+
+  /// The search engine's phrases for `query` typed into `pane`'s bar,
+  /// or nil when the engine is not asked: the ones already fetched,
+  /// else those of an earlier query that still fit, while a request,
+  /// if needed, goes out once typing pauses and refreshes the list on
+  /// arrival.
+  ///
+  /// What is typed reaches the engine only when it reads as a search —
+  /// never an address or a path — with the setting on, and never from
+  /// a private workspace.
+  func searchPhrases(for query: String, in pane: PaneModel) -> [String]? {
+    let preferences = PreferencesStore.shared.preferences
+    guard
+      Self.mayAskSearchEngine(
+        query, enabled: preferences.suggestsSearches,
+        // A pane not found in any workspace is treated as private.
+        inPrivateWorkspace: workspaceContaining(pane: pane)?.isPrivate ?? true),
+      SearchSuggestionService.endpoint(
+        forSearchTemplate: preferences.searchTemplate, query: query) != nil
+    else {
+      searchSuggestionService.cancel()
+      return nil
+    }
+    if let cached = searchSuggestionService.cached(
+      query: query, searchTemplate: preferences.searchTemplate)
+    {
+      searchSuggestionService.cancel()
+      return cached
+    }
+    searchSuggestionService.request(query: query, searchTemplate: preferences.searchTemplate) {
+      [weak pane] in
+      pane?.urlBar.refreshSuggestions(for: query)
+    }
+    return searchSuggestionService.latest(startingWith: query)
+  }
+
+  /// Whether the engine may see `query`: suggestions are on, the bar
+  /// is not in a private workspace, and the query reads as a search —
+  /// not empty, not long enough to be pasted text, and not an address
+  /// or a path (anything the URL bar would open rather than search for).
+  static func mayAskSearchEngine(
+    _ query: String, enabled: Bool, inPrivateWorkspace: Bool
+  ) -> Bool {
+    let trimmed = query.trimmingCharacters(in: .whitespaces)
+    return enabled && !inPrivateWorkspace && !trimmed.isEmpty && trimmed.count <= 100
+      && PaneAddress.fromUserInput(trimmed) == nil && !trimmed.contains(":")
   }
 
   /// Upper bound on the number of rows shown in the URL bar dropdown.

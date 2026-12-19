@@ -173,6 +173,17 @@ public struct E05Preferences: Codable, Equatable, Sendable {
   /// wrapper command or extra flags in.
   public var claudeResumeCommand: String?
 
+  /// Whether the URL bar asks the search engine for phrases to suggest
+  /// while typing. `nil` means on. Every keystroke that reads as a
+  /// search, not an address, is sent to the engine, so this is the
+  /// switch for keeping typing on the machine.
+  ///
+  /// Read through ``suggestsSearches``, which applies the default.
+  public var searchSuggestions: Bool?
+
+  /// ``searchSuggestions`` with its default applied.
+  public var suggestsSearches: Bool { searchSuggestions ?? true }
+
   public init(
     homeURL: String? = nil,
     searchTemplate: String = "https://duckduckgo.com/?q={query}",
@@ -198,7 +209,8 @@ public struct E05Preferences: Codable, Equatable, Sendable {
     newFinderDirectory: String? = nil,
     focusPaneUnderCursor: Bool? = nil,
     restoreTerminalScrollback: Bool? = nil,
-    claudeResumeCommand: String? = nil
+    claudeResumeCommand: String? = nil,
+    searchSuggestions: Bool? = nil
   ) {
     self.homeURL = homeURL
     self.searchTemplate = searchTemplate
@@ -225,6 +237,7 @@ public struct E05Preferences: Codable, Equatable, Sendable {
     self.focusPaneUnderCursor = focusPaneUnderCursor
     self.restoreTerminalScrollback = restoreTerminalScrollback
     self.claudeResumeCommand = claudeResumeCommand
+    self.searchSuggestions = searchSuggestions
   }
 
   /// Factory used when the on-disk file is missing or quarantined.

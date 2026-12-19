@@ -18,10 +18,13 @@ public struct Suggestion: Equatable {
   /// True for a finder directory path completion. Accepting it (Tab /
   /// click) drills into the folder in the URL bar instead of navigating.
   public let isDirectoryCompletion: Bool
+  /// For a search row the engine suggested, the phrase it searches for.
+  /// Nil for the row that searches for what was typed.
+  public let searchPhrase: String?
 
   public init(
     url: String, title: String, isBookmark: Bool, openPaneID: ULID? = nil,
-    isSearch: Bool = false, isDirectoryCompletion: Bool = false
+    isSearch: Bool = false, isDirectoryCompletion: Bool = false, searchPhrase: String? = nil
   ) {
     self.url = url
     self.title = title
@@ -29,6 +32,7 @@ public struct Suggestion: Equatable {
     self.openPaneID = openPaneID
     self.isSearch = isSearch
     self.isDirectoryCompletion = isDirectoryCompletion
+    self.searchPhrase = searchPhrase
   }
 
   public var displayTitle: String {

@@ -83,6 +83,9 @@ public final class PaneURLBar: NSView, NSTextFieldDelegate, NSMenuDelegate {
   /// than the live text and the host re-classification of the live
   /// text is preferred over `acceptSuggestion`.
   private var lastBuiltSuggestionsText = ""
+  /// The `rejectedCompletion` that last rebuild was asked with, so a
+  /// refresh of the same list orders it the same way.
+  private var lastBuiltRejectedCompletion = false
   private var searchDebounceTimer: Timer?
   private static let searchDebounceInterval: TimeInterval = 0.15
   /// Bumped by every dismissal, so a rebuild queued before it finds the
@@ -242,6 +245,9 @@ public final class PaneURLBar: NSView, NSTextFieldDelegate, NSMenuDelegate {
   public var onClicked: (() -> Void)?
   /// Called on the first edit of an editing session, before its lookup.
   public var onBeginEditing: (() -> Void)?
+  /// Called whenever the list is closed (Enter, Esc, the field losing
+  /// focus, the text emptied), so work still on its way to it can stop.
+  public var onSuggestionsDismissed: (() -> Void)?
   /// Called when user clicks the fold button.
   public var onFold: (() -> Void)?
   /// Called when the inline zoom indicator's "-" button is clicked.
@@ -1289,7 +1295,11 @@ public final class PaneURLBar: NSView, NSTextFieldDelegate, NSMenuDelegate {
     let typedInput = lastUserTypedText.isEmpty ? urlField.stringValue : lastUserTypedText
     writeURLFieldText(suggestion.url)
     dismissSuggestions()
-    onSuggestionAccepted?(typedInput, suggestion.url)
+    // An engine phrase is a search for other words than were typed;
+    // learning it would float that search to the top for this input.
+    if suggestion.searchPhrase == nil {
+      onSuggestionAccepted?(typedInput, suggestion.url)
+    }
     if let paneID = suggestion.openPaneID {
       onSwitchToPane?(paneID)
     } else {
@@ -1353,6 +1363,7 @@ public final class PaneURLBar: NSView, NSTextFieldDelegate, NSMenuDelegate {
     suggestionGeneration &+= 1
     suggestionList.dismiss()
     suggestionPanel?.orderOut(nil)
+    onSuggestionsDismissed?()
   }
 
   /// Push `text` into the URL field while keeping the cell value and
@@ -1634,6 +1645,23 @@ public final class PaneURLBar: NSView, NSTextFieldDelegate, NSMenuDelegate {
     }
   }
 
+  /// Put the search engine's phrases for `text` into the list, which
+  /// arrive after the keystroke's own lookup. Only while that lookup's
+  /// list is still the one shown, untouched: a row the user moved to
+  /// stays theirs. Every other row stays as it is, since the field's
+  /// inline completion was made from the top one.
+  public func refreshSuggestions(for text: String) {
+    guard let editor = urlField.currentEditor() as? NSTextView, !editor.hasMarkedText(),
+      !suggestionList.isHidden, !isPreviewingSelection,
+      lastUserTypedText == text, lastBuiltSuggestionsText == text
+    else { return }
+    let fresh = onTextChanged?(text, lastBuiltRejectedCompletion) ?? []
+    show(
+      currentSuggestions.filter { $0.searchPhrase == nil }
+        + fresh.filter { $0.searchPhrase != nil },
+      for: text)
+  }
+
   /// Rebuild and show the suggestion dropdown for `text`. Shared by the
   /// text-change path and by path-completion drilling (which
   /// passes `allowInlineCompletion: false` since it already filled the
@@ -1642,8 +1670,16 @@ public final class PaneURLBar: NSView, NSTextFieldDelegate, NSMenuDelegate {
     for text: String, rejectedCompletion: Bool, allowInlineCompletion: Bool
   ) {
     let suggestions = onTextChanged?(text, rejectedCompletion) ?? []
-    currentSuggestions = suggestions
     lastBuiltSuggestionsText = text
+    lastBuiltRejectedCompletion = rejectedCompletion
+    show(suggestions, for: text)
+    if allowInlineCompletion {
+      applyInlineCompletion(typed: text, suggestions: suggestions, allowed: true)
+    }
+  }
+
+  private func show(_ suggestions: [Suggestion], for text: String) {
+    currentSuggestions = suggestions
     // Directory completions don't auto-highlight a row: the typed path
     // must stay the Enter target so a fully typed folder (…/dotfiles/)
     // opens, not just its children. Tab / click / arrows still drill or
@@ -1653,9 +1689,6 @@ public final class PaneURLBar: NSView, NSTextFieldDelegate, NSMenuDelegate {
       items: suggestions.map { Self.cellModel(from: $0, query: text) },
       autoSelectFirst: !isPathCompletion)
     positionSuggestionList()
-    if allowInlineCompletion {
-      applyInlineCompletion(typed: text, suggestions: suggestions, allowed: true)
-    }
   }
 
   /// Extend the field with the top suggestion's host suffix, selected so
@@ -1703,9 +1736,11 @@ public final class PaneURLBar: NSView, NSTextFieldDelegate, NSMenuDelegate {
     defer { isApplyingInlineCompletion = false }
     if suggestion.isSearch {
       // Search row: a search-engine URL in the field would be confusing;
-      // keep the query the user typed.
-      writeURLFieldText(lastUserTypedText)
-      lastFieldLength = lastUserTypedText.count
+      // show what it searches for — the typed query, or the engine's
+      // phrase.
+      let text = suggestion.searchPhrase ?? lastUserTypedText
+      writeURLFieldText(text)
+      lastFieldLength = text.count
       hadInlineCompletion = false
     } else if index == 0 {
       // Back at the top row: restore typed text + its inline completion
@@ -1772,7 +1807,7 @@ public final class PaneURLBar: NSView, NSTextFieldDelegate, NSMenuDelegate {
           // field already holds the previewed URL, so the host
           // navigates to what the user could see — same outcome.
           onNavigate?(urlField.stringValue)
-        } else if selected.isSearch,
+        } else if selected.isSearch, selected.searchPhrase == nil,
           let liveSearch = PaneAddress.searchURL(query: urlField.stringValue)
         {
           // No-lag search row: build the search URL directly so the
@@ -1782,7 +1817,8 @@ public final class PaneURLBar: NSView, NSTextFieldDelegate, NSMenuDelegate {
           // builder flagged as search would be navigated to instead.
           onNavigate?(liveSearch.url.absoluteString)
         } else {
-          // No-lag URL / history / pane row: trust the row. Also feeds
+          // No-lag URL / history / pane / engine-phrase row: trust the
+          // row. Also feeds
           // the learning store the typed → URL mapping via
           // `onSuggestionAccepted` and dispatches pane rows as
           // switch-to-pane.

@@ -106,7 +106,10 @@ enum SettingsSearchIndex {
       ]),
     SettingsSearchEntry(
       id: "general.search-engine", title: "Search Engine", tab: .general,
-      keywords: ["search", "duckduckgo", "google", "bing", "brave", "search template", "query"]),
+      keywords: [
+        "search", "duckduckgo", "google", "bing", "brave", "search template", "query",
+        "suggestions", "autocomplete", "privacy",
+      ]),
     SettingsSearchEntry(
       id: "general.downloads", title: "Downloads", tab: .general,
       keywords: ["download", "save location", "download folder", "ask where to save"]),

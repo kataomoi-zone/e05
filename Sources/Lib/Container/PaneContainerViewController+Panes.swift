@@ -929,11 +929,16 @@ extension PaneContainerViewController {
     }
 
     pane.urlBar.onBeginEditing = { [weak self] in self?.prepareSuggestions() }
+    // A query typed and abandoned (Esc, a click away) within the pause
+    // never reaches the search engine.
+    pane.urlBar.onSuggestionsDismissed = { [weak self] in self?.searchSuggestionService.cancel() }
 
     // URL bar: fuzzy find suggestions from history + bookmarks
-    pane.urlBar.onTextChanged = { [weak self] query, preferSearchTop in
-      guard let self, !query.isEmpty else { return [] }
-      return self.searchSuggestions(query: query, preferSearchTop: preferSearchTop)
+    pane.urlBar.onTextChanged = { [weak self, weak pane] query, preferSearchTop in
+      guard let self, let pane, !query.isEmpty else { return [] }
+      return self.searchSuggestions(
+        query: query, preferSearchTop: preferSearchTop,
+        searchPhrases: self.searchPhrases(for: query, in: pane))
     }
 
     // Sync URL bar visibility with the window-global toggle so a

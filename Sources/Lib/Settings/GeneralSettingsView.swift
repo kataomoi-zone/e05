@@ -262,6 +262,22 @@ struct GeneralSettingsView: View {
           .textFieldStyle(.roundedBorder)
           .onChange(of: preferences.searchTemplate) { _, _ in persist() }
         }
+
+        Toggle(
+          "Suggest searches as you type",
+          isOn: Binding(
+            get: { preferences.suggestsSearches },
+            set: {
+              preferences.searchSuggestions = $0
+              persist()
+            }))
+        Text(
+          "What you type in the URL bar is sent to the search engine, unless it is an "
+            + "address or a path, or you are in a private workspace. "
+            + "DuckDuckGo, Google and Bing only."
+        )
+        .font(.caption)
+        .foregroundStyle(.secondary)
       }
 
       Section("Downloads") {

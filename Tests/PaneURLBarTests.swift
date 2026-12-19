@@ -229,13 +229,15 @@ struct PaneURLBarTests {
     let bar = PaneURLBar(frame: NSRect(x: 0, y: 0, width: 600, height: 40))
     /// The `rejectedCompletion` flag of each lookup, in order.
     var rejections: [Bool] = []
+    /// What each lookup answers.
+    var suggestions = [Suggestion(url: "https://github.com/", title: "GitHub", isBookmark: false)]
 
     init() {
       window.isReleasedWhenClosed = false
       window.contentView!.addSubview(bar)
       bar.onTextChanged = { [unowned self] _, rejected in
         rejections.append(rejected)
-        return [Suggestion(url: "https://github.com/", title: "GitHub", isBookmark: false)]
+        return suggestions
       }
       bar.focusURLField()
     }
@@ -327,6 +329,90 @@ struct PaneURLBarTests {
     try await Task.sleep(for: .milliseconds(30))
     #expect(harness.rejections == [false, true])
     #expect(harness.editor.string == "gi")
+  }
+
+  @MainActor private static let phraseRow = Suggestion(
+    url: "https://duckduckgo.com/?q=swift%20code", title: "swift code", isBookmark: false,
+    isSearch: true, searchPhrase: "swift code")
+
+  @Test("phrases arriving after the keystroke join the list it is showing")
+  @MainActor func refreshAddsLateRows() async throws {
+    let harness = TypingHarness()
+    defer { harness.close() }
+    try await harness.type("swift")
+    harness.suggestions.append(Self.phraseRow)
+    harness.bar.refreshSuggestions(for: "swift")
+    #expect(harness.rejections.count == 2)
+    // Late for what is now typed: the list it was for is gone.
+    try await harness.type("y")
+    harness.bar.refreshSuggestions(for: "swift")
+    #expect(harness.rejections.count == 3)
+  }
+
+  @Test("phrases arriving leave the completed top row where it is")
+  @MainActor func refreshKeepsTopRow() async throws {
+    let harness = TypingHarness()
+    defer { harness.close() }
+    var navigated: String?
+    harness.bar.onNavigate = { navigated = $0 }
+    try await harness.type("gi")
+    #expect(harness.editor.string == "github.com")
+    // The history changed meanwhile, and now ranks another site first.
+    harness.suggestions = [
+      Suggestion(url: "https://gitlab.com/", title: "GitLab", isBookmark: false), Self.phraseRow,
+    ]
+    harness.bar.refreshSuggestions(for: "gi")
+    harness.editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+    #expect(navigated == "https://github.com/")
+  }
+
+  @Test("a row the user moved to keeps the list from being rebuilt under it")
+  @MainActor func refreshLeavesSelectionAlone() async throws {
+    let harness = TypingHarness()
+    defer { harness.close() }
+    harness.suggestions = [
+      Suggestion(url: "https://swift.org/", title: "Swift", isBookmark: false), Self.phraseRow,
+    ]
+    try await harness.type("swift")
+    harness.editor.doCommand(by: #selector(NSResponder.moveDown(_:)))
+    harness.bar.refreshSuggestions(for: "swift")
+    #expect(harness.rejections.count == 1)
+  }
+
+  @Test("an engine phrase row previews its phrase and searches for it")
+  @MainActor func phraseRowSearchesItsPhrase() async throws {
+    let harness = TypingHarness()
+    defer { harness.close() }
+    var navigated: String?
+    harness.bar.onNavigate = { navigated = $0 }
+    harness.suggestions = [
+      Suggestion(url: "https://swift.org/", title: "Swift", isBookmark: false), Self.phraseRow,
+    ]
+    try await harness.type("swift")
+    harness.editor.doCommand(by: #selector(NSResponder.moveDown(_:)))
+    #expect(harness.editor.string == "swift code")
+    harness.editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+    #expect(navigated == Self.phraseRow.url)
+  }
+
+  @Test("choosing an engine phrase is not learned as what the input means")
+  @MainActor func phraseRowIsNotLearned() {
+    let bar = PaneURLBar(frame: .zero)
+    var recorded: String?
+    bar.onSuggestionAccepted = { _, url in recorded = url }
+    bar.acceptSuggestion(Self.phraseRow)
+    #expect(recorded == nil)
+  }
+
+  @Test("the list closing is announced, whatever closed it")
+  @MainActor func dismissalIsAnnounced() async throws {
+    let harness = TypingHarness()
+    defer { harness.close() }
+    var dismissed = 0
+    harness.bar.onSuggestionsDismissed = { dismissed += 1 }
+    try await harness.type("swift")
+    harness.editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+    #expect(dismissed == 1)
   }
 
   @Test("a completion the caret moved past is deleted a character at a time")
