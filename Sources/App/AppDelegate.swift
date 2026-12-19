@@ -675,6 +675,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     // Block until the write lands: the process is about to exit, so the
     // async autosave path would race it and lose the final layout.
     paneContainer?.saveSessionAndWait()
+    // The stores live as long as the process, so nothing else closes
+    // them. Closing lets SQLite write each one's WAL back into the
+    // database file and empty it, so the `.db` file alone holds
+    // everything once e05 has quit.
+    BrowsingHistory.shared.close()
+    Bookmarks.shared.close()
+    DownloadsStore.shared.close()
+    InputHistoryStore.shared.close()
     // Native messaging hosts (Bitwarden's `desktop_proxy`, etc.)
     // are spawned per `chrome.runtime.connectNative` call and stay
     // alive as long as the e05 process holds the port. Without an

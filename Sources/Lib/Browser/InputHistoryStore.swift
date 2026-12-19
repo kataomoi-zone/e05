@@ -51,6 +51,12 @@ public final class InputHistoryStore {
     if let db { sqlite3_close(db) }
   }
 
+  /// Close the database; any call after it finds none and does nothing.
+  public func close() {
+    if let db { sqlite3_close(db) }
+    db = nil
+  }
+
   private func openDatabase(at path: String) {
     if sqlite3_open(path, &db) != SQLITE_OK {
       logger.error("Failed to open input-history database at \(path)")

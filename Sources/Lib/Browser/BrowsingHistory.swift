@@ -108,6 +108,12 @@ public final class BrowsingHistory {
     }
   }
 
+  /// Close the database; any call after it finds none and does nothing.
+  public func close() {
+    if let db { sqlite3_close(db) }
+    db = nil
+  }
+
   // MARK: - Database Setup
 
   private func openDatabase(at path: String) {
