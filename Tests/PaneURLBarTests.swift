@@ -204,10 +204,15 @@ struct PaneURLBarTests {
       count += 1
       return []
     }
+    let typed = ContinuousClock.now
     bar.setDisplayURL("e05://finder/Us")
     bar.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
     try await Task.sleep(for: .milliseconds(30))
-    #expect(count == 0)
+    // A busy run can oversleep past the pause itself; only a wake-up
+    // before it says whether the lookup waited.
+    if ContinuousClock.now - typed < .seconds(PaneURLBar.searchDebounceInterval) {
+      #expect(count == 0)
+    }
     // The pause is a timer on the main run loop; give a busy test run
     // room to get to it.
     for _ in 0..<100 where count == 0 { try await Task.sleep(for: .milliseconds(20)) }

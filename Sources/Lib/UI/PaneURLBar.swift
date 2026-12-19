@@ -87,7 +87,7 @@ public final class PaneURLBar: NSView, NSTextFieldDelegate, NSMenuDelegate {
   /// refresh of the same list orders it the same way.
   private var lastBuiltRejectedCompletion = false
   private var searchDebounceTimer: Timer?
-  private static let searchDebounceInterval: TimeInterval = 0.15
+  static let searchDebounceInterval: TimeInterval = 0.15
   /// Bumped by every dismissal, so a rebuild queued before it finds the
   /// list closed and leaves it so.
   private var suggestionGeneration = 0
