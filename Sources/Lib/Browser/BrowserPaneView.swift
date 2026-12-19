@@ -2903,7 +2903,7 @@ public final class BrowserPaneView: NSView, WKNavigationDelegate, WKUIDelegate {
     } else {
       loadNavigationErrorPage(error: nsError, attemptedURL: attemptedURL)
     }
-    // Force a `loading == false` notification so the URL bar's ⌘L
+    // Force a `loading == false` notification so the URL bar's
     // peek collapses around the error page exactly like it would
     // around a successfully loaded one. The SPI-driven alternate
     // HTML load does not consistently fire the natural KVO

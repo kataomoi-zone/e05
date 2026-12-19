@@ -611,8 +611,13 @@ extension PaneContainerViewController {
         // Specific-URL browser pane is reachable from the palette and
         // can be re-bound during the customisation phase.
         handler: { [weak self] in
-          self?.addColumn(address: .newPaneHome)
-          self?.showToast("New Browser Pane")
+          guard let self else { return }
+          self.addColumn(address: .newPaneHome)
+          self.showToast("New Browser Pane")
+          // A blank page has nothing to show until it is given an address.
+          if let pane = self.focusedPane, pane.isBlankBrowser {
+            self.openFloatingURLBar(for: pane)
+          }
         }
       ),
       Action(

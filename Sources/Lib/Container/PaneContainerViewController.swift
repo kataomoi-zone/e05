@@ -75,14 +75,6 @@ public final class PaneContainerViewController: NSViewController {
   /// each of them.
   var hoverPeekScrollCompensation: CGFloat = 0
 
-  /// A focused start or blank pane whose URL field waits for the strip
-  /// to stop moving before it takes the keyboard
-  /// (`focusURLFieldWhenStripSettles`).
-  weak var urlFieldAwaitingStrip: PaneModel?
-  /// Strip scrolls and layout animations scheduled or running
-  /// (`beginStripAnimation`).
-  var stripAnimationsInFlight = 0
-
   /// `scrollView.contentInsets.left` currently set on every
   /// workspace VC. Tracked centrally so `applySidebarLayout` can
   /// compute the inset delta against the previous *target* value
@@ -251,8 +243,8 @@ public final class PaneContainerViewController: NSViewController {
 
   /// Window-global URL bar toggle. The menu / palette action flips
   /// this for every pane simultaneously; per-pane `.peek` reveals
-  /// driven by ⌘L stay independent of this flag and self-collapse
-  /// when the URL field gives up first responder.
+  /// driven by a hover stay independent of this flag and self-collapse
+  /// when the cursor leaves.
   var urlBarVisible = false
 
   /// Monotonic counters that pair each scheduled URL bar hover-in /
@@ -284,6 +276,11 @@ public final class PaneContainerViewController: NSViewController {
   static let titleDebounceInterval: TimeInterval = 0.1
 
   public let commandPalette = CommandPaletteView()
+  /// Where an address is typed (`openFloatingURLBar(for:)`).
+  public let floatingURLBar = FloatingURLBar()
+  /// The pane the floating bar was opened for, which Enter navigates
+  /// whatever has the focus by then.
+  weak var floatingURLBarPane: PaneModel?
   /// Actions from the most recent `searchActions` call, retained so that
   /// the command palette can look up the handler by index on Execute.
   var cachedActionResults: [Action] = []
@@ -357,6 +354,7 @@ public final class PaneContainerViewController: NSViewController {
     installKeyEventMonitor()
     installMouseMovedMonitor()
     setupCommandPalette()
+    setupFloatingURLBar()
     // Widths are floored to the display's pixels, so a move to a display
     // of another scale leaves them half a pixel out. The root is a plain
     // `NSView`, which has no `viewDidChangeBackingProperties` to override.
@@ -1094,8 +1092,7 @@ public final class PaneContainerViewController: NSViewController {
   /// focused pane can sit entirely outside the viewport while it still
   /// owns the keyboard — keystrokes land somewhere the user can't see,
   /// and the only way back was to scroll and hunt for the pane taking
-  /// them. Typing also hands a URL field waiting on the strip
-  /// (`focusURLFieldWhenStripSettles`) the keyboard before the key lands.
+  /// them.
   ///
   /// Three things this deliberately does not react to:
   ///
@@ -1119,14 +1116,6 @@ public final class PaneContainerViewController: NSViewController {
       guard let self, let window = self.view.window,
         event.window === window
       else { return event }
-      // Typing while a URL field waits on the strip: the keys are for the
-      // field, sooner than a smooth landing.
-      if self.urlFieldAwaitingStrip != nil,
-        event.modifierFlags.isDisjoint(with: [.command, .control])
-      {
-        self.focusURLFieldAwaitingStrip()
-        return event
-      }
       guard !self.isPaneMapOpen,
         event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.shift).isEmpty,
         !(window.firstResponder is NSText),
@@ -1370,20 +1359,14 @@ public final class PaneContainerViewController: NSViewController {
   }
 
   /// Whether `editor` is the field editor of the field the focused pane
-  /// puts into edit on every focus — a blank or start pane's URL bar, a
-  /// list page's search field — with nothing typed into it yet: the one
-  /// text responder that is there because focus arrived rather than
-  /// because the user aimed at it.
+  /// puts into edit on every focus — a list page's search field — with
+  /// nothing typed into it yet: the one text responder that is there
+  /// because focus arrived rather than because the user aimed at it.
   func isAutoFocusedField(_ editor: NSText) -> Bool {
-    guard let pane = focusedPane, editor.isDescendant(of: pane.containerView) else { return false }
-    if let page = pane.listView {
-      return editor.isDescendant(of: page.searchField) && editor.string.isEmpty
-    }
-    guard pane.isBlankBrowser || pane.startView != nil else { return false }
-    // Still showing exactly what the pane pushed in. Once a character
-    // lands the field is being typed in like any other, and a pointer
-    // coming to rest must not take the half-entered URL with it.
-    return editor.string == pane.urlBar.entry.displayedText
+    guard let pane = focusedPane, editor.isDescendant(of: pane.containerView),
+      let page = pane.listView
+    else { return false }
+    return editor.isDescendant(of: page.searchField) && editor.string.isEmpty
   }
 
   private func focusPaneUnderCursor() {
@@ -1397,11 +1380,10 @@ public final class PaneContainerViewController: NSViewController {
     // Resting the pointer somewhere is not a reason to abandon a field
     // the user is typing in — the same responder the type-to-reveal
     // monitor steps aside for. One exception, or hover would jam on the
-    // pane it just focused: `setFocus` puts a blank or start pane's URL
-    // field, or a list page's search field, into edit on every focus
-    // change, including the one hover made, so that field is the one
-    // nobody reached for. A worklane rename is not it, hence the
-    // descendant test.
+    // pane it just focused: `setFocus` puts a list page's search field
+    // into edit on every focus change, including the one hover made, so
+    // that field is the one nobody reached for. A worklane rename is not
+    // it, hence the descendant test.
     if let editor = window.firstResponder as? NSText, !isAutoFocusedField(editor) { return }
     let pointInWindow = window.convertPoint(fromScreen: NSEvent.mouseLocation)
     // Nothing under the pointer but chrome — a gap, the sidebar, the

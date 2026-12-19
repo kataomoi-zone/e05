@@ -92,7 +92,7 @@ extension PaneContainerViewController {
     // positions. The URL bar dropdown is single-pane so the
     // focusedPane variant suffices there.
     dismissAllFindSessions(in: currentWorkspace)
-    focusedPane?.urlBar.dismissSuggestionDropdown()
+    floatingURLBar.dismiss()
 
     let outgoing = currentWorkspace
     noteScrollAnchor(of: currentWorkspaceVC)
@@ -365,7 +365,7 @@ extension PaneContainerViewController {
     )
 
     dismissAllFindSessions(in: currentWorkspace)
-    focusedPane?.urlBar.dismissSuggestionDropdown()
+    floatingURLBar.dismiss()
 
     let outgoing = currentWorkspace
     noteScrollAnchor(of: currentWorkspaceVC)
@@ -474,7 +474,7 @@ extension PaneContainerViewController {
       "closeCurrentWorkspace entry: focused=\(self.focusedWorkspaceIndex), wsCount=\(self.workspaces.count)"
     )
     dismissAllFindSessions(in: currentWorkspace)
-    focusedPane?.urlBar.dismissSuggestionDropdown()
+    floatingURLBar.dismiss()
     let closing = currentWorkspace
     let closingVC = currentWorkspaceVC
     let closingIndex = focusedWorkspaceIndex
@@ -647,7 +647,7 @@ extension PaneContainerViewController {
       "reopenClosedWorkspace: index=\(closed.index) focused=\(self.focusedWorkspaceIndex) wsCount=\(self.workspaces.count)"
     )
     dismissAllFindSessions(in: currentWorkspace)
-    focusedPane?.urlBar.dismissSuggestionDropdown()
+    floatingURLBar.dismiss()
 
     let outgoing = currentWorkspace
     noteScrollAnchor(of: currentWorkspaceVC)
@@ -813,7 +813,7 @@ extension PaneContainerViewController {
     // workspace, there's no find bar / URL bar suggestion to chase.
     if sourceIndex == originalFocusedIndex {
       dismissAllFindSessions(in: sourceWs)
-      focusedPane?.urlBar.dismissSuggestionDropdown()
+      floatingURLBar.dismiss()
     }
     // Block cross-private-boundary moves: a `WKWebView`'s
     // `WKWebsiteDataStore` is bound at construction time, so
@@ -1094,7 +1094,7 @@ extension PaneContainerViewController {
 
     if sourceIndex == originalFocusedIndex {
       dismissAllFindSessions(in: sourceWs)
-      focusedPane?.urlBar.dismissSuggestionDropdown()
+      floatingURLBar.dismiss()
     }
     if sourceWs.isPrivate != workspaces[target].isPrivate {
       logger.error("moveColumn blocked: cross-private-boundary move")
@@ -1302,7 +1302,7 @@ extension PaneContainerViewController {
     // stale screen position.
     if sourceWsIndex == focusedWorkspaceIndex {
       dismissAllFindSessions(in: workspaces[sourceWsIndex])
-      focusedPane?.urlBar.dismissSuggestionDropdown()
+      floatingURLBar.dismiss()
     }
     column.panes.remove(at: oldIdx)
     column.panes.insert(pane, at: clamped)
@@ -1349,7 +1349,7 @@ extension PaneContainerViewController {
     let sourceWasCurrent = sourceWsIndex == focusedWorkspaceIndex
     if sourceWasCurrent {
       dismissAllFindSessions(in: sourceWs)
-      focusedPane?.urlBar.dismissSuggestionDropdown()
+      floatingURLBar.dismiss()
       noteScrollAnchor(of: sourceVC)
     }
     preserveSurfaces(in: sourceWs)

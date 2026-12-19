@@ -563,14 +563,14 @@ public final class PaneModel {
   }
 
   /// Activate or release a peek reveal — the temporary on-pane URL
-  /// bar driven by ⌘L while the global toggle is off.
+  /// bar driven by a hover while the global toggle is off.
   ///
   /// `setURLBarPeek(true)` only opens the peek when the bar isn't
   /// already pinned globally; pinning wins, so peek is a no-op
   /// during a pinned session. `setURLBarPeek(false)` only releases
   /// a `.peek` state — a globally-pinned bar is owned by
   /// `setURLBarVisible(_:)` and must not be collapsed by the peek
-  /// lifecycle (Esc / committed navigation).
+  /// lifecycle (cursor leaving / committed navigation).
   public func setURLBarPeek(
     _ active: Bool, caller: StaticString = #fileID, line: UInt = #line
   ) {

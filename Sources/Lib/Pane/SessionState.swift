@@ -27,8 +27,8 @@ public struct SessionState: Codable, Sendable {
   public var workspaces: [WorkspaceState]
   public var focusedWorkspaceIndex: Int
   /// Window-global URL bar visibility. The toggle action flips this
-  /// for every pane in lockstep; `.peek` reveals driven by ⌘L on a
-  /// single pane are ephemeral and never persisted.
+  /// for every pane in lockstep; `.peek` reveals driven by a hover on
+  /// a single pane are ephemeral and never persisted.
   public var urlBarVisible: Bool = false
   /// Sidebar pin state. Persists the user's choice between
   /// hover-only (false, default) and pinned-open (true) across

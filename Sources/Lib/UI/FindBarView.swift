@@ -537,7 +537,7 @@ public final class FindBarView: NSView, NSTextFieldDelegate {
   }
 
   /// Build (or reattach) the find panel. Reparent guard mirrors
-  /// `PaneURLBar.ensureSuggestionPanel` — dead in the single-window
+  /// `FloatingURLBar.ensurePanel` — dead in the single-window
   /// invariant, cheap insurance for a future multi-window split.
   private func ensurePanel(parentWindow: NSWindow) -> NSPanel {
     if let existing = panel {

@@ -16,62 +16,6 @@ public final class PaneURLBar: NSView, NSMenuDelegate {
   private let muteButton: HoverIconButton
   private let foldButton: HoverIconButton
   private let urlField: NSTextField
-  private let suggestionList = SuggestionListView(useGlass: true)
-  /// Typing into `urlField` over `suggestionList`.
-  public let entry: URLEntryController
-  /// Child NSPanel that hosts `suggestionList`. AppKit's
-  /// NSTrackingArea machinery is not z-order aware, so a same-window
-  /// dropdown lets the WKWebView underneath keep firing hover events
-  /// (CSS `:hover`) even while the dropdown is on top. Lifting the
-  /// list into a child window makes hover / click routing bypass the
-  /// main window's contentView entirely — the WebView stops seeing
-  /// cursor traffic the moment the panel is ordered front. Mirrors
-  /// how Safari / Spotlight implement their popups.
-  ///
-  /// `nonactivatingPanel` keeps first responder on the URL field so
-  /// the user can keep typing after the panel appears; `popUpMenu`
-  /// level sits above ordinary windows; `transient` collection
-  /// behavior keeps the panel out of Mission Control / window cycle.
-  /// Created lazily on first show so panes that never present a
-  /// dropdown don't pay the allocation.
-  private var suggestionPanel: NSPanel?
-
-  /// Animatable leading offset that shifts the suggestion list inside
-  /// the panel's clipping wrapper. When the URL field is partially
-  /// clipped by the host window's leading edge, this constant goes
-  /// negative so the list extends behind the wrapper's left edge —
-  /// matching `FindBarView.cardLeadingConstraint` (lessons.md
-  /// "Anchored content with clipping"). Zero when the field is fully
-  /// visible.
-  private weak var suggestionListLeadingConstraint: NSLayoutConstraint?
-  /// Width constraint on the suggestion list inside the wrapper. Set
-  /// to the URL field's natural on-screen width so cells render at
-  /// the field's full width regardless of how narrow the visible
-  /// panel slice becomes; the wrapper's `masksToBounds` clip cuts
-  /// off the off-window portion. Updated in `positionSuggestionList`
-  /// alongside the leading offset.
-  private weak var suggestionListWidthConstraint: NSLayoutConstraint?
-  /// Clipping wrapper hosting `suggestionList` inside the dropdown
-  /// panel. Held weakly so `positionSuggestionList` can flip the
-  /// wrapper's `maskedCorners` to square off whichever side is
-  /// hidden behind the window edge — preserving the "the dropdown
-  /// continues past the screen" affordance instead of rounding the
-  /// clipped edge as if the dropdown ended there.
-  private weak var suggestionWrapperView: NSView?
-
-  /// Observer token for the workspace's clipView bounds notifications.
-  /// The panel sits in screen coordinates, so when the user scrolls
-  /// the workspace horizontally the URL field slides under the panel
-  /// without the panel following. Re-running `positionSuggestionList`
-  /// on every clipView bounds change keeps the panel anchored to the
-  /// field's current screen rect.
-  ///
-  /// `nonisolated(unsafe)` so `deinit` can read it under Swift 6
-  /// strict concurrency. `NSObjectProtocol` does not conform to
-  /// Sendable, but the value is only mutated on MainActor and only
-  /// read by the deinit handoff to NotificationCenter — the same
-  /// pattern as `HistoryListView.scrollObserver`.
-  nonisolated(unsafe) private var scrollObserver: NSObjectProtocol?
   /// Inline zoom indicator (percent label + -/+/Reset). Hidden while
   /// `pageZoom` is at 1.0 so the URL field claims the full trailing
   /// space; revealed and updated via `setZoomPercent(_:)` whenever the
@@ -117,12 +61,6 @@ public final class PaneURLBar: NSView, NSMenuDelegate {
   /// retain their closure inside NotificationCenter, so the token
   /// is removed in `deinit`.
   nonisolated(unsafe) private var extensionsObserver: NSObjectProtocol?
-
-  /// Keeps the dropdown clipping wrapper's corner radius in sync
-  /// with `AppMetrics.surfaceCornerRadius`. Recreated each time the
-  /// dropdown is rebuilt; the previous observer's deinit removes
-  /// the listener it registered.
-  private var dropdownCornerObserver: SurfaceCornerObserver?
 
   /// Whether the reload button currently shows the stop affordance.
   /// Owned by `setReloadButtonLoading(_:)` so the click handler can
@@ -184,6 +122,8 @@ public final class PaneURLBar: NSView, NSMenuDelegate {
   private var currentHost: String?
   /// Called when the URL bar is clicked (for pane focus management).
   public var onClicked: (() -> Void)?
+  /// Called when the address is clicked, to type a new one.
+  public var onEditRequested: (() -> Void)?
   /// Called when user clicks the fold button.
   public var onFold: (() -> Void)?
   /// Called when the inline zoom indicator's "-" button is clicked.
@@ -206,19 +146,6 @@ public final class PaneURLBar: NSView, NSMenuDelegate {
   /// Cursor left the URL bar's bounds. Pairs with `onHoverEnter`
   /// to extend hover-out scheduling across the whole bar.
   public var onHoverExit: (() -> Void)?
-
-  /// The field editor detached and the cursor is no longer inside
-  /// the bar's bounds. The host uses this to collapse a `.peek`
-  /// reveal immediately rather than running another 300ms hover-out
-  /// debounce — once the user has finished typing and moved away,
-  /// there's nothing the bar should be waiting for.
-  public var onEditingEndedOutsideBar: (() -> Void)?
-
-  /// Whether the URL field is currently being edited. The hover-out
-  /// scheduler reads this to defer collapse while a field editor is
-  /// attached — letting the bar disappear mid-type would dismiss the
-  /// suggestion list and lose whatever the user just typed.
-  public var isEditing: Bool { entry.isEditing }
 
   private var hoverTrackingArea: NSTrackingArea?
 
@@ -252,7 +179,6 @@ public final class PaneURLBar: NSView, NSMenuDelegate {
       fallback: "+",
       accessibility: "Zoom in")
     urlField = NSTextField()
-    entry = URLEntryController(field: urlField, suggestionList: suggestionList)
 
     super.init(frame: frame)
     wantsLayer = true
@@ -263,19 +189,6 @@ public final class PaneURLBar: NSView, NSMenuDelegate {
     setupZoomIndicator()
     setupExtensionsContainer()
     setupLayout()
-    entry.onListUpdated = { [weak self] in self?.positionSuggestionList() }
-    entry.onEditingEnded = { [weak self] in
-      guard let self else { return }
-      // Editing has ended with the cursor outside the bar, so the peek
-      // can collapse right away. While the field editor was attached,
-      // hover-out fires were suppressed (`isEditing` guard in
-      // `scheduleURLBarHoverOut`) to keep the bar anchored under the
-      // user's typing — we own the close here. Routing through the
-      // regular hover scheduler would queue another 300ms wait that the
-      // user can't see any benefit from once they've already given up
-      // first responder.
-      if !self.cursorIsStillInsideBounds() { self.onEditingEndedOutsideBar?() }
-    }
   }
 
   public override func viewDidChangeEffectiveAppearance() {
@@ -307,9 +220,6 @@ public final class PaneURLBar: NSView, NSMenuDelegate {
     // its closure alive inside NotificationCenter until the token
     // is removed explicitly.
     if let token = extensionsObserver {
-      NotificationCenter.default.removeObserver(token)
-    }
-    if let token = scrollObserver {
       NotificationCenter.default.removeObserver(token)
     }
   }
@@ -632,7 +542,15 @@ public final class PaneURLBar: NSView, NSMenuDelegate {
     urlField.translatesAutoresizingMaskIntoConstraints = false
     urlField.focusRingType = .none
     urlField.cell?.isScrollable = true
+    // The address is typed in the floating bar; a click here opens it.
+    urlField.isEditable = false
+    urlField.isSelectable = false
     urlField.refusesFirstResponder = true
+    // A field that cannot be edited sizes itself to its text: a long
+    // address would push the extension buttons out and a short one would
+    // leave the bar half empty. It takes what the buttons leave instead.
+    urlField.setContentHuggingPriority(.init(1), for: .horizontal)
+    urlField.setContentCompressionResistancePriority(.init(1), for: .horizontal)
 
     addSubview(urlField)
   }
@@ -718,265 +636,6 @@ public final class PaneURLBar: NSView, NSMenuDelegate {
     ])
   }
 
-  // MARK: - Suggestion List Positioning
-
-  /// Build (or reattach) the child NSPanel that hosts the suggestion
-  /// list. Idempotent: subsequent calls return the existing panel and
-  /// re-parent it if the URL bar has migrated to a different host
-  /// window (single-window-app invariant currently rules this out, but
-  /// the guard is cheap insurance against future multi-window changes).
-  private func ensureSuggestionPanel(parentWindow: NSWindow) -> NSPanel {
-    if let panel = suggestionPanel {
-      if panel.parent !== parentWindow {
-        panel.parent?.removeChildWindow(panel)
-        parentWindow.addChildWindow(panel, ordered: .above)
-      }
-      return panel
-    }
-    let panel = NSPanel(
-      contentRect: .zero,
-      styleMask: [.borderless, .nonactivatingPanel],
-      backing: .buffered,
-      defer: true
-    )
-
-    // Wrap the suggestion list in a clipping container that owns the
-    // rounded-corner clip and the visible-width adjustments. The
-    // suggestion list itself stays at the URL field's natural width
-    // (driven by `suggestionListWidthConstraint`) so cells render
-    // full-width regardless of how narrow the visible panel slice
-    // becomes — the wrapper's `masksToBounds` cuts off the off-window
-    // portion. Same pattern as `FindBarView.glass.contentView = inner`
-    // + fixed `card` (lessons.md "Anchored content with clipping").
-    // Truncate-within-cell was the prior path, but at the field's
-    // far-edge positions the visible slice is too narrow for any text
-    // to read anyway, so clipping at the panel boundary looks cleaner
-    // without losing information that wasn't already lost.
-    let wrapper = NSView()
-    wrapper.wantsLayer = true
-    wrapper.layer?.cornerCurve = .continuous
-    wrapper.layer?.masksToBounds = true
-    // NSWindow auto-resizes its contentView via the autoresizing
-    // path on every `setFrame`; opt in explicitly so the wrapper's
-    // bounds stay locked to `panel.contentLayoutRect` whenever
-    // `positionSuggestionList` reframes the panel.
-    wrapper.autoresizingMask = [.width, .height]
-    dropdownCornerObserver = SurfaceCornerObserver(applyingTo: wrapper)
-    panel.contentView = wrapper
-
-    suggestionList.translatesAutoresizingMaskIntoConstraints = false
-    wrapper.addSubview(suggestionList)
-    let leading = suggestionList.leadingAnchor.constraint(
-      equalTo: wrapper.leadingAnchor)
-    // Width starts at 0 as a sentinel; `positionSuggestionList`
-    // overrides it with `fieldOnScreen.width` before the panel is
-    // ever ordered front, so the zero never reaches a layout pass
-    // that would render a 0pt-wide list.
-    let width = suggestionList.widthAnchor.constraint(equalToConstant: 0)
-    NSLayoutConstraint.activate([
-      leading,
-      width,
-      suggestionList.topAnchor.constraint(equalTo: wrapper.topAnchor),
-      suggestionList.bottomAnchor.constraint(equalTo: wrapper.bottomAnchor),
-    ])
-    suggestionListLeadingConstraint = leading
-    suggestionListWidthConstraint = width
-    suggestionWrapperView = wrapper
-
-    panel.isOpaque = false
-    panel.backgroundColor = .clear
-    panel.hasShadow = true
-    panel.level = .popUpMenu
-    panel.hidesOnDeactivate = true
-    panel.collectionBehavior = [.transient, .ignoresCycle]
-    panel.acceptsMouseMovedEvents = true
-    // The panel is owned through `suggestionPanel` and via the parent's
-    // child-window retain. Disabling the implicit close-then-release
-    // path avoids the double-release crash if AppKit ever closes the
-    // panel from a path we don't drive (e.g. parent close while we
-    // still hold the reference).
-    panel.isReleasedWhenClosed = false
-    parentWindow.addChildWindow(panel, ordered: .above)
-    suggestionPanel = panel
-    return panel
-  }
-
-  /// Position the suggestion panel directly below the URL field and
-  /// drive its visibility from `suggestionList.isHidden`. The list's
-  /// own `update(items:)` is the source of truth for whether anything
-  /// is worth showing — empty results hide the list, populated results
-  /// reveal it — so this method just translates that flag into the
-  /// panel's `orderFront` / `orderOut` lifecycle.
-  private func positionSuggestionList() {
-    if suggestionList.isHidden {
-      suggestionPanel?.orderOut(nil)
-      return
-    }
-    guard let mainWindow = window else { return }
-
-    // The suggestion list is constraint-driven inside the wrapper
-    // (its frame tracks the wrapper's height and the natural-width
-    // constraint), so `frame.size.height` doesn't carry the value
-    // that `update(items:)` just computed. Pull from
-    // `intrinsicContentSize` instead — that returns the same
-    // `contentHeight` the list assigns to its frame internally.
-    let listHeight = suggestionList.intrinsicContentSize.height
-
-    let panel = ensureSuggestionPanel(parentWindow: mainWindow)
-
-    // Anchor the panel to the URL field's bottom edge in screen
-    // coordinates. AppKit screen Y is bottom-up, so subtracting the
-    // panel height from `fieldOnScreen.minY` puts the panel just below
-    // the field visually (same outcome as the prior windowContentView
-    // path, just routed through screen space because child windows
-    // live there).
-    let fieldInWindow = urlField.convert(urlField.bounds, to: nil)
-    let fieldOnScreen = mainWindow.convertToScreen(fieldInWindow)
-
-    // Clip the URL field's screen rect to the host window's frame.
-    // The URL field can sit partly (or wholly) outside the window
-    // when the user scrolls the workspace far enough that the field's
-    // pane is past either edge. A child window doesn't inherit the
-    // parent contentView's clipping, so without this clip the panel
-    // can render past the window — fully off-screen on hard scrolls,
-    // or as a thin vertical sliver when only a few pixels of field
-    // peek over the edge. The Liquid Glass blur in those positions
-    // also picks up undefined off-screen sample sources, which shows
-    // up as the dropdown turning white when the field eventually
-    // scrolls back. Clipping to the window bounds keeps the panel
-    // anchored to whatever portion of the field is actually visible.
-    let windowFrame = mainWindow.frame
-    let visibleLeft = max(fieldOnScreen.minX, windowFrame.minX)
-    let visibleRight = min(fieldOnScreen.maxX, windowFrame.maxX)
-    let visibleWidth = max(0, visibleRight - visibleLeft)
-
-    // If the field is essentially clipped away, hide the panel
-    // outright. Showing a 20pt-wide dropdown over the last visible
-    // sliver is unreadable and the partial render would push past
-    // the clamp anyway. The threshold is intentionally loose so that
-    // even a half-clipped field still gets a useful (if narrow)
-    // dropdown rather than vanishing on the slightest overscroll.
-    let minVisibleWidth: CGFloat = 80
-    if visibleWidth < minVisibleWidth {
-      panel.orderOut(nil)
-      return
-    }
-
-    // Suggestion list keeps the URL field's natural on-screen width
-    // so cells render full-width; the wrapper's `masksToBounds`
-    // clips the portion that extends past the visible panel slice.
-    // The leading shift goes negative when the field is left-clipped
-    // (`fieldOnScreen.minX < visibleLeft`), matching find bar's
-    // `cardLeadingConstraint = naturalLeft - clippedLeft`.
-    suggestionListWidthConstraint?.constant = fieldOnScreen.width
-    suggestionListLeadingConstraint?.constant = fieldOnScreen.minX - visibleLeft
-
-    // Square off whichever side is hidden behind the window edge so
-    // the dropdown reads as "continuing past the screen" instead of
-    // a balanced rounded rect that happens to sit at the window
-    // boundary. AppKit's coordinate system has y increasing upward,
-    // so `MaxY` is the top edge and `MinY` is the bottom edge —
-    // both share the clipped horizontal side.
-    var corners: CACornerMask = [
-      .layerMinXMinYCorner, .layerMinXMaxYCorner,
-      .layerMaxXMinYCorner, .layerMaxXMaxYCorner,
-    ]
-    if fieldOnScreen.minX < windowFrame.minX {
-      corners.remove(.layerMinXMinYCorner)
-      corners.remove(.layerMinXMaxYCorner)
-    }
-    if fieldOnScreen.maxX > windowFrame.maxX {
-      corners.remove(.layerMaxXMinYCorner)
-      corners.remove(.layerMaxXMaxYCorner)
-    }
-    suggestionWrapperView?.layer?.maskedCorners = corners
-
-    let panelFrame = NSRect(
-      x: visibleLeft,
-      y: fieldOnScreen.minY - listHeight,
-      width: visibleWidth,
-      height: listHeight
-    )
-    panel.setFrame(panelFrame, display: true)
-    // Defensive: this file never writes panel.alphaValue. A `< 1`
-    // value here means an external cause stuck the panel invisible
-    // while it kept dispatching keys — see `logPopupAlphaRecovery`
-    // for the candidate causes. The `< 1` gate keeps the normal
-    // reposition path silent and routes recoveries through the log.
-    // The reset itself is idempotent and so cheap on the hot path
-    // (scroll, resize, every keystroke) that keeping the check here
-    // instead of at a true "show transition" site is worth the
-    // extra coverage.
-    if panel.alphaValue < 1 {
-      logPopupAlphaRecovery(panel: panel, scope: "url-suggest")
-      panel.alphaValue = 1
-    }
-    panel.orderFront(nil)
-  }
-
-  /// Detach the suggestion panel and the workspace scroll observer
-  /// when the URL bar leaves its window. The parent window retains
-  /// its child windows, so without explicit detachment the panel
-  /// would survive past the pane's lifetime in the parent's
-  /// child-window list. The scroll observer is released for symmetry
-  /// — the next `viewDidMoveToWindow` rebinds whichever scrollView
-  /// the URL bar then sits under.
-  public override func viewWillMove(toWindow newWindow: NSWindow?) {
-    super.viewWillMove(toWindow: newWindow)
-    guard newWindow == nil else { return }
-    if let panel = suggestionPanel {
-      panel.orderOut(nil)
-      panel.parent?.removeChildWindow(panel)
-      suggestionPanel = nil
-    }
-    if let token = scrollObserver {
-      NotificationCenter.default.removeObserver(token)
-      scrollObserver = nil
-    }
-  }
-
-  public override func viewDidMoveToWindow() {
-    super.viewDidMoveToWindow()
-    // Remove observer for old window, add for new
-    NotificationCenter.default.removeObserver(
-      self, name: NSWindow.didResizeNotification, object: nil)
-    if let window {
-      NotificationCenter.default.addObserver(
-        self, selector: #selector(windowDidResize),
-        name: NSWindow.didResizeNotification, object: window
-      )
-    }
-    // Subscribe to the workspace clipView's bounds change so the
-    // suggestion panel re-anchors to the URL field's screen rect as
-    // the user scrolls panes horizontally. The panel lives in screen
-    // coordinates, so without this it would sit at the field's
-    // pre-scroll position until the next keystroke re-runs
-    // `positionSuggestionList`.
-    if let token = scrollObserver {
-      NotificationCenter.default.removeObserver(token)
-      scrollObserver = nil
-    }
-    if let clipView = enclosingScrollView?.contentView {
-      clipView.postsBoundsChangedNotifications = true
-      scrollObserver = NotificationCenter.default.addObserver(
-        forName: NSView.boundsDidChangeNotification,
-        object: clipView,
-        queue: .main
-      ) { [weak self] _ in
-        MainActor.assumeIsolated {
-          guard let self, !self.suggestionList.isHidden else { return }
-          self.positionSuggestionList()
-        }
-      }
-    }
-  }
-
-  @objc private func windowDidResize(_ notification: Notification) {
-    if !suggestionList.isHidden {
-      positionSuggestionList()
-    }
-  }
-
   public override func hitTest(_ point: NSPoint) -> NSView? {
     // The URL bar is a floating overlay over the pane's top edge.
     // When it's collapsed (alpha 0) clicks must reach the page
@@ -984,7 +643,10 @@ public final class PaneURLBar: NSView, NSMenuDelegate {
     // overlay otherwise turns the pane's first 28pt into a dead
     // strip. Same pattern as `FindBarView.hitTest`.
     guard alphaValue > 0.01 else { return nil }
-    return super.hitTest(point)
+    // A click on the address is the bar's to handle (`mouseDown`): the
+    // label would track it itself and swallow it.
+    let hit = super.hitTest(point)
+    return hit === urlField ? self : hit
   }
 
   // The bar floats over a page, and WebKit sets the page's own cursor
@@ -996,7 +658,17 @@ public final class PaneURLBar: NSView, NSMenuDelegate {
     addCursorRect(bounds, cursor: .arrow)
   }
 
-  public override func mouseDown(with _: NSEvent) {
+  // The floating bar holds the keyboard over this window; a click on
+  // another pane's address must open the bar for that pane, not only
+  // close it.
+  public override func acceptsFirstMouse(for _: NSEvent?) -> Bool { true }
+
+  public override func mouseDown(with event: NSEvent) {
+    if urlField.frame.contains(convert(event.locationInWindow, from: nil)) {
+      onClicked?()
+      onEditRequested?()
+      return
+    }
     // Absorb empty-area clicks instead of forwarding them up the
     // responder chain. The bar overlays a WKWebView / terminal
     // surface; without this override, clicks landing on the URL
@@ -1079,7 +751,7 @@ public final class PaneURLBar: NSView, NSMenuDelegate {
 
   /// Update the displayed URL text.
   public func setDisplayURL(_ urlString: String) {
-    entry.setDisplayedText(urlString)
+    urlField.stringValue = urlString
     if let url = URL(string: urlString),
       let host = url.host(percentEncoded: false), !host.isEmpty
     {
@@ -1126,20 +798,6 @@ public final class PaneURLBar: NSView, NSMenuDelegate {
     }
     reloadButton.toolTip = accessibility
     isReloadLoading = loading
-  }
-
-  /// Focus the URL field and select all text for quick editing.
-  ///
-  /// `selectText(nil)` is the final say on selection here: callers
-  /// that pre-fill the field via `setDisplayURL` (e.g. `focusURLBar`)
-  /// rely on this to override whatever caret position
-  /// `setDisplayURL` parked. Anyone changing the post-focus
-  /// selection should walk that prefill chain too.
-  public func focusURLField() {
-    urlField.refusesFirstResponder = false
-    window?.makeFirstResponder(urlField)
-    urlField.selectText(nil)
-    urlField.refusesFirstResponder = true
   }
 
   /// Reflect the focused pane's mute / playback state in the speaker
@@ -1197,18 +855,6 @@ public final class PaneURLBar: NSView, NSMenuDelegate {
       extensionsTrailingToZoom?.isActive = true
       zoomPercentLabel.stringValue = "\(Int(round(zoom * 100)))%"
     }
-  }
-
-  /// Public entry point used by the host (`PaneContainerViewController`)
-  /// to close the dropdown synchronously before a workspace slide
-  /// animation starts. Without it the focus-loss path
-  /// (`controlTextDidEndEditing`'s deferred dismiss) only fires after
-  /// `setFocus` has moved first responder, which lands several frames
-  /// past the slide's start and leaves the dropdown stranded over the
-  /// outgoing workspace for the duration of the animation. Mirrors
-  /// `closeFindBar` in the workspace-switch path.
-  public func dismissSuggestionDropdown() {
-    entry.dismissSuggestions()
   }
 
   // MARK: - Actions

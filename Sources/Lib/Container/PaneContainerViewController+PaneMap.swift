@@ -240,7 +240,7 @@ extension PaneContainerViewController {
     // keystrokes aimed at them never reach the map's key monitor. The
     // workspace switch drops them for the same reason.
     dismissAllFindSessions(in: currentWorkspace)
-    focused.urlBar.dismissSuggestionDropdown()
+    floatingURLBar.dismiss()
     // The live origin is about to become the map's; park the anchor on the
     // model, which is where closing reads it back from and what a session
     // save while the map is open will write out.

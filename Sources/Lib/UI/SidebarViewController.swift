@@ -763,14 +763,14 @@ final class SidebarViewController: NSViewController {
   }
 
   /// Whether hover triggers should currently fire. Disabled while the
-  /// command palette is visible, the focused pane's URL bar holds
+  /// command palette or the floating URL bar is visible, a text field holds
   /// first responder, a modal window or a sheet (a download's save
   /// panel, say) is showing, or a workspace switch / sidebar animation
   /// is in flight. A sheet greys the window and takes its clicks, so a
   /// sidebar opening behind it is one the user can't use.
   private var hoverTriggerAllowed: Bool {
     guard let container else { return false }
-    if container.commandPalette.isVisible { return false }
+    if container.commandPalette.isVisible || container.floatingURLBar.isVisible { return false }
     if container.isAnimatingWorkspaceSwitch { return false }
     if isAnimating { return false }
     if NSApp.modalWindow != nil || view.window?.attachedSheet != nil { return false }
@@ -779,11 +779,10 @@ final class SidebarViewController: NSViewController {
     // NSTextView-based field editor; both inherit from NSText.
     //
     // One exception, the same one pane hover-focus makes: focusing a
-    // blank or start pane puts its URL field into edit by itself, and a
-    // list page its search field, so that field is the one nobody
-    // reached for. Counting it as typing meant simply focusing a start
-    // pane switched the edge hover off, with the sidebar then
-    // unreachable by pointer until focus moved elsewhere.
+    // list page puts its search field into edit by itself, so that field
+    // is the one nobody reached for. Counting it as typing meant simply
+    // focusing a list page switched the edge hover off, with the sidebar
+    // then unreachable by pointer until focus moved elsewhere.
     if let responder = view.window?.firstResponder as? NSText,
       !container.isAutoFocusedField(responder)
     {
@@ -797,7 +796,9 @@ final class SidebarViewController: NSViewController {
   /// hover trigger instead of just seeing `allowed=false`.
   private var hoverAllowedBreakdown: String {
     let hasContainer = container != nil
-    let paletteVisible = container?.commandPalette.isVisible ?? false
+    let paletteVisible =
+      (container?.commandPalette.isVisible ?? false)
+      || (container?.floatingURLBar.isVisible ?? false)
     let animatingWS = container?.isAnimatingWorkspaceSwitch ?? false
     let animatingSB = isAnimating
     let modalActive = NSApp.modalWindow != nil || view.window?.attachedSheet != nil

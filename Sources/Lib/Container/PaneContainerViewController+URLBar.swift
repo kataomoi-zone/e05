@@ -431,8 +431,8 @@ extension PaneContainerViewController {
       return cached
     }
     searchSuggestionService.request(query: query, searchTemplate: preferences.searchTemplate) {
-      [weak pane] in
-      pane?.urlBar.entry.refreshSuggestions(for: query)
+      [weak self] in
+      self?.floatingURLBar.entry.refreshSuggestions(for: query)
     }
     return searchSuggestionService.latest(startingWith: query)
   }
@@ -665,7 +665,11 @@ extension PaneContainerViewController {
   }
 
   /// Handle URL bar navigation: same-type navigates in place, cross-type switches content.
-  func handleURLBarNavigate(pane: PaneModel, input: String) {
+  /// Open what was typed for `pane`. False when nothing opened (the
+  /// input names nothing, or a path that isn't there), so the bar can
+  /// stay up for the user to fix it.
+  @discardableResult
+  func handleURLBarNavigate(pane: PaneModel, input: String) -> Bool {
     var newAddress: PaneAddress
     if let parsed = PaneAddress.fromUserInput(input) {
       // Accept any parsed URL, including `.unknown`-kind e05 hosts.
@@ -684,7 +688,7 @@ extension PaneContainerViewController {
       // Neither a URL nor a usable search query (e.g. a malformed
       // search template) — tell the user instead of swallowing it.
       showToast("Couldn't open \"\(input)\"", style: .error)
-      return
+      return false
     }
 
     // A local path names one of four destinations and only the
@@ -698,13 +702,13 @@ extension PaneContainerViewController {
         newAddress = addr
       case .externalOpen(let url):
         NSWorkspace.shared.open(url)
-        return
+        return true
       case .missing(let url):
         // Same wording as the finder pane's own dead-path toast below:
         // typing a path that isn't there is one mistake and deserves one
         // message, whichever pane the URL bar happens to be attached to.
         showToast("No such path: \(url.path(percentEncoded: false))", style: .error)
-        return
+        return false
       }
     }
 
@@ -713,46 +717,44 @@ extension PaneContainerViewController {
       // splice it into the column at the same index.
       replacePane(
         pane, with: makePane(address: newAddress, dependencies: .init(initialTransition: .typed)))
-    } else {
-      // Same type: navigate in place
-      // Browser → browser: load new URL. Terminal → terminal: no-op
-      // (address update only). Finder → finder: navigate the file
-      // browser to the new path; the pane.address rebuild then comes
-      // back through `FinderPaneView.onPathChange` so the URL bar
-      // ends up displaying whatever path the finder actually resolved
-      // to (handles symlinks and trailing-slash normalisation).
-      var navigated = true
-      if let bv = pane.browserView {
-        pane.address = newAddress
-        bv.navigate(to: newAddress.url.absoluteString, transition: .typed)
-      } else if let fv = pane.finderView, newAddress.kind == .finder {
-        let path = newAddress.currentPath
-        if path.isEmpty {
-          navigated = false
-        } else if fv.navigate(
-          // A typed path is where to go, as in Finder's Go to Folder,
-          // not something to launch.
-          to: URL(fileURLWithPath: path, isDirectory: true), intoPackage: true)
-        {
-          pane.address = newAddress
-        } else {
-          // Surface the dead path instead of silently ignoring it, and
-          // keep the URL bar on the finder's actual location rather
-          // than the path that doesn't exist.
-          showToast("No such path: \(path)", style: .error)
-          pane.urlBar.setDisplayURL(pane.address.displayString)
-          navigated = false
-        }
-      } else {
-        pane.address = newAddress
-      }
-      // Keep first responder in the URL bar when nothing navigated so
-      // the user can fix a typo'd path; otherwise hand focus to the
-      // pane content.
-      if navigated {
-        view.window?.makeFirstResponder(pane.preferredFirstResponder)
-      }
+      return true
     }
+    // Same type: navigate in place
+    // Browser → browser: load new URL. Terminal → terminal: no-op
+    // (address update only). Finder → finder: navigate the file
+    // browser to the new path; the pane.address rebuild then comes
+    // back through `FinderPaneView.onPathChange` so the URL bar
+    // ends up displaying whatever path the finder actually resolved
+    // to (handles symlinks and trailing-slash normalisation).
+    var navigated = true
+    if let bv = pane.browserView {
+      pane.address = newAddress
+      bv.navigate(to: newAddress.url.absoluteString, transition: .typed)
+    } else if let fv = pane.finderView, newAddress.kind == .finder {
+      let path = newAddress.currentPath
+      if path.isEmpty {
+        navigated = false
+      } else if fv.navigate(
+        // A typed path is where to go, as in Finder's Go to Folder,
+        // not something to launch.
+        to: URL(fileURLWithPath: path, isDirectory: true), intoPackage: true)
+      {
+        pane.address = newAddress
+      } else {
+        // Surface the dead path instead of silently ignoring it, and
+        // keep the URL bar on the finder's actual location rather
+        // than the path that doesn't exist.
+        showToast("No such path: \(path)", style: .error)
+        pane.urlBar.setDisplayURL(pane.address.displayString)
+        navigated = false
+      }
+    } else {
+      pane.address = newAddress
+    }
+    if navigated {
+      view.window?.makeFirstResponder(pane.preferredFirstResponder)
+    }
+    return navigated
   }
 
   // MARK: - Back/forward history dropdown
@@ -871,24 +873,61 @@ extension PaneContainerViewController {
       inNewWorkspace: modifiers.contains(.shift), focus: false, repositionOffset: offset)
   }
 
-  /// Focus the URL bar of the focused pane (⌘+L). When the global
-  /// toggle is off the bar peeks open just for this pane — Esc or a
-  /// committed navigation collapses it again. With the toggle on
-  /// the bar is already pinned everywhere, so this only steals
-  /// first responder. The find bar floats at the pane bottom and
-  /// no longer competes with the URL field for visual space, so it
-  /// can stay open while a URL is being edited.
-  public func focusURLBar(prefill: String? = nil) {
+  /// Open the floating bar for the focused pane (⌘L).
+  public func focusURLBar() {
     guard let pane = focusedPane else { return }
-    if !urlBarVisible {
-      pane.setURLBarPeek(true)
-    }
-    pane.headerView.hideImmediately()
-    if let prefill {
-      pane.urlBar.setDisplayURL(prefill)
-    }
-    pane.urlBar.focusURLField()
+    openFloatingURLBar(for: pane)
+  }
+
+  /// Open the floating bar holding `pane`'s address, for Enter to
+  /// take `pane` somewhere else.
+  func openFloatingURLBar(for pane: PaneModel) {
+    guard let window = view.window else { return }
+    commandPalette.dismiss()
+    floatingURLBarPane = pane
+    floatingURLBar.show(in: window, text: pane.isBlankBrowser ? "" : pane.address.displayString)
     prepareSuggestions()
+  }
+
+  /// Wire the floating bar to the panes. Called once from `viewDidLoad`.
+  func setupFloatingURLBar() {
+    let entry = floatingURLBar.entry
+    entry.onNavigate = { [weak self] input in
+      guard let self, let pane = self.floatingURLBarPane else { return }
+      if self.handleURLBarNavigate(pane: pane, input: input) {
+        self.floatingURLBar.dismiss()
+      }
+    }
+    entry.onSwitchToPane = { [weak self] paneID in
+      self?.floatingURLBar.dismiss()
+      self?.switchToPane(id: paneID)
+    }
+    entry.onCancel = { [weak self] in self?.floatingURLBar.dismiss() }
+    entry.onEditingEnded = { [weak self] in self?.floatingURLBar.dismiss() }
+    // Reinforce input→selection learning when a suggestion is committed.
+    // Private workspaces are excluded, mirroring the history recordVisit
+    // skip — a private session shouldn't leave a trail.
+    entry.onSuggestionAccepted = { [weak self] input, url in
+      guard let self, let pane = self.floatingURLBarPane,
+        let workspace = self.workspaceContaining(pane: pane), !workspace.isPrivate
+      else { return }
+      InputHistoryStore.shared.record(input: input, url: url)
+    }
+    entry.onBeginEditing = { [weak self] in self?.prepareSuggestions() }
+    // A query typed and abandoned (Esc, a click away) within the pause
+    // never reaches the search engine.
+    entry.onSuggestionsDismissed = { [weak self] in self?.searchSuggestionService.cancel() }
+    entry.onTextChanged = { [weak self] query, preferSearchTop in
+      guard let self, let pane = self.floatingURLBarPane, !query.isEmpty else { return [] }
+      return self.searchSuggestions(
+        query: query, preferSearchTop: preferSearchTop,
+        searchPhrases: self.searchPhrases(for: query, in: pane))
+    }
+    floatingURLBar.onDismiss = { [weak self] in
+      guard let self else { return }
+      self.floatingURLBarPane = nil
+      self.focusCurrentPane()
+    }
   }
 
   /// Bring the history pool up to date for a new editing session. Run

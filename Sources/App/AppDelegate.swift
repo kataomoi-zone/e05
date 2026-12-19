@@ -730,10 +730,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
       if let responder = pc.view.window?.firstResponder, responder is NSText {
         return event
       }
-      // Also bail while the command palette is showing — its field
-      // editor may not have first responder yet, and switching pane
-      // out from under the palette leaves it stranded.
-      if pc.commandPalette.isVisible {
+      // Also bail while the command palette or the floating URL bar is
+      // showing — its field editor may not have first responder yet,
+      // and switching pane out from under it leaves it stranded.
+      if pc.commandPalette.isVisible || pc.floatingURLBar.isVisible {
         return event
       }
       let shifted = mods.contains(.shift)

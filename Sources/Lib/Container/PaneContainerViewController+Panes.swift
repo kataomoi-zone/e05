@@ -732,7 +732,7 @@ extension PaneContainerViewController {
         pane.urlBar.setDisplayURL(newAddress.displayString)
         // Finder navigation completes synchronously, so the path
         // change is the natural "navigation finished" signal —
-        // collapse any active ⌘L peek now that the user has seen
+        // collapse any active peek now that the user has seen
         // the new path land in the bar.
         pane.setURLBarPeek(false)
       }
@@ -793,39 +793,10 @@ extension PaneContainerViewController {
       pane.urlBar.setReloadEnabled(false)
     }
 
-    // URL bar: navigate callback. Closes the peek on the commit
-    // event itself. Routing the close through `WKWebView.isLoading`
-    // false-edge KVO loses same-URL reloads, immediate redirects,
-    // and other arcs where the load completes too fast for the
-    // observer to sample — leaving the bar visibly stuck open.
-    pane.urlBar.entry.onNavigate = { [weak self, weak pane] input in
+    // URL bar: a click on the address opens the floating bar for it.
+    pane.urlBar.onEditRequested = { [weak self, weak pane] in
       guard let self, let pane else { return }
-      self.handleURLBarNavigate(pane: pane, input: input)
-      pane.setURLBarPeek(false)
-    }
-
-    // URL bar: ESC returns focus to pane content. Cancelling is
-    // explicit user intent to abandon the peek session, so collapse
-    // immediately (a globally-pinned bar stays put — `setURLBarPeek`
-    // is a no-op when the state is `.pinned`). Restore the URL
-    // field to the pane's actual address so a re-peek doesn't
-    // surface whatever was typed mid-edit, matching Chrome / Safari /
-    // Firefox semantics where Esc reverts the URL bar.
-    pane.urlBar.entry.onCancel = { [weak pane] in
-      guard let pane else { return }
-      let restoreURL = pane.isBlankBrowser ? "" : pane.address.displayString
-      pane.urlBar.setDisplayURL(restoreURL)
-      pane.containerView.window?.makeFirstResponder(pane.preferredFirstResponder)
-      pane.setURLBarPeek(false)
-    }
-
-    // URL bar: editing ended with the cursor outside the bar (e.g.
-    // user clicked a different pane while a peek was open). Collapse
-    // the peek directly instead of going through the hover scheduler
-    // — the 300ms debounce there is meant for cursor-only drift, not
-    // for first-responder loss.
-    pane.urlBar.onEditingEndedOutsideBar = { [weak pane] in
-      pane?.setURLBarPeek(false)
+      self.openFloatingURLBar(for: pane)
     }
 
     // URL bar: back/forward/reload route to browser or finder depending
@@ -895,24 +866,6 @@ extension PaneContainerViewController {
       self?.addColumn(address: PaneAddress(url))
     }
 
-    // URL bar: a suggestion tagged with `openPaneID` switches focus
-    // to that pane (across workspaces if needed) instead of
-    // navigating in place. Host owns the cross-WS dispatch so the
-    // URL bar stays unaware of workspace structure.
-    pane.urlBar.entry.onSwitchToPane = { [weak self] paneID in
-      self?.switchToPane(id: paneID)
-    }
-
-    // URL bar: reinforce input→selection learning when a suggestion is
-    // committed. Private workspaces are excluded, mirroring the history
-    // recordVisit skip — a private session shouldn't leave a trail.
-    pane.urlBar.entry.onSuggestionAccepted = { [weak self, weak pane] input, url in
-      guard let self, let pane,
-        let workspace = self.workspaceContaining(pane: pane), !workspace.isPrivate
-      else { return }
-      InputHistoryStore.shared.record(input: input, url: url)
-    }
-
     // URL bar: clicking moves focus to this pane
     pane.urlBar.onClicked = { [weak self, weak pane] in
       guard let self, let pane else { return }
@@ -926,26 +879,6 @@ extension PaneContainerViewController {
       guard let self, let pane else { return }
       self.handleFocusChange(from: pane)
       self.toggleFold()
-    }
-
-    // Editing the URL field focuses its pane.
-    pane.urlBar.entry.onBeginEditing = { [weak self, weak pane] in
-      guard let self, let pane else { return }
-      self.handleFocusChange(from: pane)
-      self.prepareSuggestions()
-    }
-    // A query typed and abandoned (Esc, a click away) within the pause
-    // never reaches the search engine.
-    pane.urlBar.entry.onSuggestionsDismissed = { [weak self] in
-      self?.searchSuggestionService.cancel()
-    }
-
-    // URL bar: fuzzy find suggestions from history + bookmarks
-    pane.urlBar.entry.onTextChanged = { [weak self, weak pane] query, preferSearchTop in
-      guard let self, let pane, !query.isEmpty else { return [] }
-      return self.searchSuggestions(
-        query: query, preferSearchTop: preferSearchTop,
-        searchPhrases: self.searchPhrases(for: query, in: pane))
     }
 
     // Sync URL bar visibility with the window-global toggle so a
@@ -988,6 +921,7 @@ extension PaneContainerViewController {
       // Snapshot the action list once per show — it won't change
       // while the palette is open.
       cachedAllActions = actions()
+      floatingURLBar.dismiss()
     }
     commandPalette.toggle(in: window)
   }
@@ -1266,7 +1200,6 @@ extension PaneContainerViewController {
       completion?()
       return
     }
-    let land = beginStripAnimation()
     NSAnimationContext.runAnimationGroup(
       { ctx in
         ctx.duration = Self.paneAnimationDuration
@@ -1276,10 +1209,7 @@ extension PaneContainerViewController {
         view.layoutSubtreeIfNeeded()
       },
       completionHandler: {
-        MainActor.assumeIsolated {
-          completion?()
-          land()
-        }
+        MainActor.assumeIsolated { completion?() }
       }
     )
   }
@@ -1477,13 +1407,10 @@ extension PaneContainerViewController {
       scrollView.contentView.setBoundsOrigin(NSPoint(x: liveTarget, y: 0))
       return
     }
-    let land = beginStripAnimation()
     NSAnimationContext.runAnimationGroup { ctx in
       ctx.duration = Self.paneAnimationDuration
       ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
       self.scrollView.contentView.animator().bounds.origin.x = liveTarget
-    } completionHandler: {
-      MainActor.assumeIsolated { land() }
     }
   }
 
