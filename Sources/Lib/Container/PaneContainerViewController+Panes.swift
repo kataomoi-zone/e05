@@ -798,7 +798,7 @@ extension PaneContainerViewController {
     // false-edge KVO loses same-URL reloads, immediate redirects,
     // and other arcs where the load completes too fast for the
     // observer to sample — leaving the bar visibly stuck open.
-    pane.urlBar.onNavigate = { [weak self, weak pane] input in
+    pane.urlBar.entry.onNavigate = { [weak self, weak pane] input in
       guard let self, let pane else { return }
       self.handleURLBarNavigate(pane: pane, input: input)
       pane.setURLBarPeek(false)
@@ -811,7 +811,7 @@ extension PaneContainerViewController {
     // field to the pane's actual address so a re-peek doesn't
     // surface whatever was typed mid-edit, matching Chrome / Safari /
     // Firefox semantics where Esc reverts the URL bar.
-    pane.urlBar.onCancel = { [weak pane] in
+    pane.urlBar.entry.onCancel = { [weak pane] in
       guard let pane else { return }
       let restoreURL = pane.isBlankBrowser ? "" : pane.address.displayString
       pane.urlBar.setDisplayURL(restoreURL)
@@ -899,14 +899,14 @@ extension PaneContainerViewController {
     // to that pane (across workspaces if needed) instead of
     // navigating in place. Host owns the cross-WS dispatch so the
     // URL bar stays unaware of workspace structure.
-    pane.urlBar.onSwitchToPane = { [weak self] paneID in
+    pane.urlBar.entry.onSwitchToPane = { [weak self] paneID in
       self?.switchToPane(id: paneID)
     }
 
     // URL bar: reinforce input→selection learning when a suggestion is
     // committed. Private workspaces are excluded, mirroring the history
     // recordVisit skip — a private session shouldn't leave a trail.
-    pane.urlBar.onSuggestionAccepted = { [weak self, weak pane] input, url in
+    pane.urlBar.entry.onSuggestionAccepted = { [weak self, weak pane] input, url in
       guard let self, let pane,
         let workspace = self.workspaceContaining(pane: pane), !workspace.isPrivate
       else { return }
@@ -928,13 +928,20 @@ extension PaneContainerViewController {
       self.toggleFold()
     }
 
-    pane.urlBar.onBeginEditing = { [weak self] in self?.prepareSuggestions() }
+    // Editing the URL field focuses its pane.
+    pane.urlBar.entry.onBeginEditing = { [weak self, weak pane] in
+      guard let self, let pane else { return }
+      self.handleFocusChange(from: pane)
+      self.prepareSuggestions()
+    }
     // A query typed and abandoned (Esc, a click away) within the pause
     // never reaches the search engine.
-    pane.urlBar.onSuggestionsDismissed = { [weak self] in self?.searchSuggestionService.cancel() }
+    pane.urlBar.entry.onSuggestionsDismissed = { [weak self] in
+      self?.searchSuggestionService.cancel()
+    }
 
     // URL bar: fuzzy find suggestions from history + bookmarks
-    pane.urlBar.onTextChanged = { [weak self, weak pane] query, preferSearchTop in
+    pane.urlBar.entry.onTextChanged = { [weak self, weak pane] query, preferSearchTop in
       guard let self, let pane, !query.isEmpty else { return [] }
       return self.searchSuggestions(
         query: query, preferSearchTop: preferSearchTop,

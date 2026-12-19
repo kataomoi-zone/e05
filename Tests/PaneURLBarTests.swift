@@ -109,9 +109,9 @@ struct PaneURLBarTests {
     let bar = PaneURLBar(frame: .zero)
     var navigated: String?
     var switched: ULID?
-    bar.onNavigate = { navigated = $0 }
-    bar.onSwitchToPane = { switched = $0 }
-    bar.acceptSuggestion(Suggestion(url: "https://x.com", title: "X", isBookmark: false))
+    bar.entry.onNavigate = { navigated = $0 }
+    bar.entry.onSwitchToPane = { switched = $0 }
+    bar.entry.acceptSuggestion(Suggestion(url: "https://x.com", title: "X", isBookmark: false))
     #expect(navigated == "https://x.com")
     #expect(switched == nil)
   }
@@ -122,9 +122,9 @@ struct PaneURLBarTests {
     var navigated: String?
     var switched: ULID?
     let paneID = ULID()
-    bar.onNavigate = { navigated = $0 }
-    bar.onSwitchToPane = { switched = $0 }
-    bar.acceptSuggestion(
+    bar.entry.onNavigate = { navigated = $0 }
+    bar.entry.onSwitchToPane = { switched = $0 }
+    bar.entry.acceptSuggestion(
       Suggestion(url: "https://x.com", title: "X", isBookmark: false, openPaneID: paneID))
     #expect(switched == paneID)
     #expect(navigated == nil)
@@ -165,8 +165,8 @@ struct PaneURLBarTests {
   @MainActor func acceptReportsLearning() {
     let bar = PaneURLBar(frame: .zero)
     var recordedURL: String?
-    bar.onSuggestionAccepted = { _, url in recordedURL = url }
-    bar.acceptSuggestion(Suggestion(url: "https://k.com", title: "K", isBookmark: false))
+    bar.entry.onSuggestionAccepted = { _, url in recordedURL = url }
+    bar.entry.acceptSuggestion(Suggestion(url: "https://k.com", title: "K", isBookmark: false))
     #expect(recordedURL == "https://k.com")
   }
 
@@ -178,12 +178,12 @@ struct PaneURLBarTests {
   ) async throws -> Int {
     let bar = PaneURLBar(frame: .zero)
     var count = 0
-    bar.onTextChanged = { _, _ in
+    bar.entry.onTextChanged = { _, _ in
       count += 1
       return []
     }
     bar.setDisplayURL(text)
-    bar.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+    bar.entry.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
     if dismissing { bar.dismissSuggestionDropdown() }
     try await Task.sleep(for: wait)
     return count
@@ -200,17 +200,17 @@ struct PaneURLBarTests {
   @MainActor func finderPathLookupWaits() async throws {
     let bar = PaneURLBar(frame: .zero)
     var count = 0
-    bar.onTextChanged = { _, _ in
+    bar.entry.onTextChanged = { _, _ in
       count += 1
       return []
     }
     let typed = ContinuousClock.now
     bar.setDisplayURL("e05://finder/Us")
-    bar.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+    bar.entry.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
     try await Task.sleep(for: .milliseconds(30))
     // A busy run can oversleep past the pause itself; only a wake-up
     // before it says whether the lookup waited.
-    if ContinuousClock.now - typed < .seconds(PaneURLBar.searchDebounceInterval) {
+    if ContinuousClock.now - typed < .seconds(URLEntryController.searchDebounceInterval) {
       #expect(count == 0)
     }
     // The pause is a timer on the main run loop; give a busy test run
@@ -240,7 +240,7 @@ struct PaneURLBarTests {
     init() {
       window.isReleasedWhenClosed = false
       window.contentView!.addSubview(bar)
-      bar.onTextChanged = { [unowned self] _, rejected in
+      bar.entry.onTextChanged = { [unowned self] _, rejected in
         rejections.append(rejected)
         return suggestions
       }
@@ -284,7 +284,7 @@ struct PaneURLBarTests {
       "g", selectedRange: NSRange(location: 1, length: 0),
       replacementRange: NSRange(location: NSNotFound, length: 0))
     // An input method reports the change itself; this harness has none.
-    harness.bar.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+    harness.bar.entry.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
     try await Task.sleep(for: .milliseconds(30))
     #expect(harness.rejections == [false])
     #expect(harness.editor.hasMarkedText())
@@ -295,7 +295,7 @@ struct PaneURLBarTests {
   @MainActor func previewBackspaceStaysPut() async throws {
     let harness = TypingHarness()
     defer { harness.close() }
-    harness.bar.onTextChanged = { _, _ in
+    harness.bar.entry.onTextChanged = { _, _ in
       [
         Suggestion(url: "https://github.com/", title: "GitHub", isBookmark: false),
         Suggestion(url: "https://github.com/pulls", title: "Pulls", isBookmark: false),
@@ -314,9 +314,9 @@ struct PaneURLBarTests {
     let harness = TypingHarness()
     defer { harness.close() }
     var events: [String] = []
-    harness.bar.onBeginEditing = { events.append("begin") }
-    let lookup = harness.bar.onTextChanged
-    harness.bar.onTextChanged = { text, rejected in
+    harness.bar.entry.onBeginEditing = { events.append("begin") }
+    let lookup = harness.bar.entry.onTextChanged
+    harness.bar.entry.onTextChanged = { text, rejected in
       events.append("lookup")
       return lookup?(text, rejected) ?? []
     }
@@ -346,11 +346,11 @@ struct PaneURLBarTests {
     defer { harness.close() }
     try await harness.type("swift")
     harness.suggestions.append(Self.phraseRow)
-    harness.bar.refreshSuggestions(for: "swift")
+    harness.bar.entry.refreshSuggestions(for: "swift")
     #expect(harness.rejections.count == 2)
     // Late for what is now typed: the list it was for is gone.
     try await harness.type("y")
-    harness.bar.refreshSuggestions(for: "swift")
+    harness.bar.entry.refreshSuggestions(for: "swift")
     #expect(harness.rejections.count == 3)
   }
 
@@ -359,14 +359,14 @@ struct PaneURLBarTests {
     let harness = TypingHarness()
     defer { harness.close() }
     var navigated: String?
-    harness.bar.onNavigate = { navigated = $0 }
+    harness.bar.entry.onNavigate = { navigated = $0 }
     try await harness.type("gi")
     #expect(harness.editor.string == "github.com")
     // The history changed meanwhile, and now ranks another site first.
     harness.suggestions = [
       Suggestion(url: "https://gitlab.com/", title: "GitLab", isBookmark: false), Self.phraseRow,
     ]
-    harness.bar.refreshSuggestions(for: "gi")
+    harness.bar.entry.refreshSuggestions(for: "gi")
     harness.editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
     #expect(navigated == "https://github.com/")
   }
@@ -380,7 +380,7 @@ struct PaneURLBarTests {
     ]
     try await harness.type("swift")
     harness.editor.doCommand(by: #selector(NSResponder.moveDown(_:)))
-    harness.bar.refreshSuggestions(for: "swift")
+    harness.bar.entry.refreshSuggestions(for: "swift")
     #expect(harness.rejections.count == 1)
   }
 
@@ -389,7 +389,7 @@ struct PaneURLBarTests {
     let harness = TypingHarness()
     defer { harness.close() }
     var navigated: String?
-    harness.bar.onNavigate = { navigated = $0 }
+    harness.bar.entry.onNavigate = { navigated = $0 }
     harness.suggestions = [
       Suggestion(url: "https://swift.org/", title: "Swift", isBookmark: false), Self.phraseRow,
     ]
@@ -404,8 +404,8 @@ struct PaneURLBarTests {
   @MainActor func phraseRowIsNotLearned() {
     let bar = PaneURLBar(frame: .zero)
     var recorded: String?
-    bar.onSuggestionAccepted = { _, url in recorded = url }
-    bar.acceptSuggestion(Self.phraseRow)
+    bar.entry.onSuggestionAccepted = { _, url in recorded = url }
+    bar.entry.acceptSuggestion(Self.phraseRow)
     #expect(recorded == nil)
   }
 
@@ -414,7 +414,7 @@ struct PaneURLBarTests {
     let harness = TypingHarness()
     defer { harness.close() }
     var dismissed = 0
-    harness.bar.onSuggestionsDismissed = { dismissed += 1 }
+    harness.bar.entry.onSuggestionsDismissed = { dismissed += 1 }
     try await harness.type("swift")
     harness.editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
     #expect(dismissed == 1)

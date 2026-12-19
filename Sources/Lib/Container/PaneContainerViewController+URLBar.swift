@@ -432,7 +432,7 @@ extension PaneContainerViewController {
     }
     searchSuggestionService.request(query: query, searchTemplate: preferences.searchTemplate) {
       [weak pane] in
-      pane?.urlBar.refreshSuggestions(for: query)
+      pane?.urlBar.entry.refreshSuggestions(for: query)
     }
     return searchSuggestionService.latest(startingWith: query)
   }

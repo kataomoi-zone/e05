@@ -1383,7 +1383,7 @@ public final class PaneContainerViewController: NSViewController {
     // Still showing exactly what the pane pushed in. Once a character
     // lands the field is being typed in like any other, and a pointer
     // coming to rest must not take the half-entered URL with it.
-    return editor.string == pane.urlBar.lastDisplayedURL
+    return editor.string == pane.urlBar.entry.displayedText
   }
 
   private func focusPaneUnderCursor() {
