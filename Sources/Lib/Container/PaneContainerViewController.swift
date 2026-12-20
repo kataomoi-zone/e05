@@ -281,6 +281,9 @@ public final class PaneContainerViewController: NSViewController {
   /// The pane the floating bar was opened for, which Enter navigates
   /// whatever has the focus by then.
   weak var floatingURLBarPane: PaneModel?
+  /// Whether the floating bar's Enter opens a new column (⌘T) rather
+  /// than navigating `floatingURLBarPane`.
+  var floatingURLBarOpensColumn = false
   /// Actions from the most recent `searchActions` call, retained so that
   /// the command palette can look up the handler by index on Execute.
   var cachedActionResults: [Action] = []

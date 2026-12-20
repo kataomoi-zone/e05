@@ -308,4 +308,66 @@ struct URLEntryControllerTests {
     try await Task.sleep(for: .milliseconds(30))
     #expect(harness.editor.string == "github.co")
   }
+
+  /// The rows an empty field lists in these tests.
+  @MainActor private static let emptyRows = [
+    Suggestion(url: "e05://terminal", title: "Terminal Pane", isBookmark: false),
+    Suggestion(url: "https://example.com/", title: "Example", isBookmark: false),
+  ]
+
+  @Test("an emptied field lists its rows with none picked, so Enter picks nothing")
+  @MainActor func emptiedFieldListsRowsUnselected() async throws {
+    let harness = TypingHarness()
+    defer { harness.close() }
+    harness.entry.emptyTextSuggestions = { Self.emptyRows }
+    var navigated: [String] = []
+    harness.entry.onNavigate = { navigated.append($0) }
+    try await harness.type("x")
+    harness.editor.deleteBackward(nil)
+    try await Task.sleep(for: .milliseconds(30))
+    #expect(!harness.entry.suggestionList.isHidden)
+    #expect(harness.entry.suggestionList.selectedIndex == nil)
+    harness.editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+    #expect(navigated == [""])
+  }
+
+  @Test("a row picked from the empty field's list is the one opened")
+  @MainActor func emptyFieldRowIsAccepted() async throws {
+    let harness = TypingHarness()
+    defer { harness.close() }
+    harness.entry.emptyTextSuggestions = { Self.emptyRows }
+    var navigated: [String] = []
+    harness.entry.onNavigate = { navigated.append($0) }
+    harness.entry.showEmptyTextSuggestions()
+    harness.editor.doCommand(by: #selector(NSResponder.moveDown(_:)))
+    harness.editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+    #expect(navigated == ["e05://terminal"])
+  }
+
+  @Test("text typed in an earlier session is not what a row picked first opens")
+  @MainActor func newSessionForgetsTypedText() async throws {
+    let harness = TypingHarness()
+    defer { harness.close() }
+    harness.entry.emptyTextSuggestions = { Self.emptyRows }
+    var navigated: [String] = []
+    harness.entry.onNavigate = { navigated.append($0) }
+    try await harness.type("github")
+    harness.entry.dismissSuggestions()
+    harness.entry.setDisplayedText("")
+    harness.entry.showEmptyTextSuggestions()
+    harness.editor.doCommand(by: #selector(NSResponder.moveDown(_:)))
+    harness.editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+    #expect(navigated == ["e05://terminal"])
+  }
+
+  @Test("without rows for it, an emptied field closes the list")
+  @MainActor func emptiedFieldWithoutRowsCloses() async throws {
+    let harness = TypingHarness()
+    defer { harness.close() }
+    try await harness.type("x")
+    #expect(!harness.entry.suggestionList.isHidden)
+    harness.editor.deleteBackward(nil)
+    try await Task.sleep(for: .milliseconds(30))
+    #expect(harness.entry.suggestionList.isHidden)
+  }
 }

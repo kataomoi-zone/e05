@@ -44,10 +44,8 @@ extension PaneContainerViewController {
         id: "new_terminal_pane",
         title: "New Terminal Pane",
         menuTitle: "New Terminal Pane Here",
-        // No keyboard shortcut: ⌘T is claimed by `new_start_pane`,
-        // the start page being the common new-tab gesture. Terminal
-        // panes are still creatable from the palette and can be
-        // re-bound during the customisation phase.
+        // No keyboard shortcut of its own: ⌘1 in the ⌘T bar
+        // (`new_pane`) opens one.
         handler: { [weak self] in
           guard let self else { return }
           self.addColumn(dependencies: self.newTerminalPaneDependencies)
@@ -590,14 +588,19 @@ extension PaneContainerViewController {
         validate: { [weak self] in (self?.focusedPane?.terminalView != nil, nil) }
       ),
       Action(
+        id: "new_pane",
+        title: "New Pane\u{2026}",
+        menuTitle: "New Pane Here\u{2026}",
+        // The new-tab gesture: the floating bar, empty, opening what is
+        // typed or picked in a new column — a terminal or a finder by
+        // ⌘1 / ⌘2 while it is up.
+        keyEquivalent: "t",
+        handler: { [weak self] in self?.openNewColumnBar() }
+      ),
+      Action(
         id: "new_start_pane",
         title: "New Start Pane",
         menuTitle: "New Start Pane Here",
-        // ⌘T opens the start page — the native new-tab launcher with
-        // its terminal / finder quick actions — which is the common
-        // new-pane gesture. A browser pane (blank / Specific URL) is
-        // the separate `new_browser_pane` action below.
-        keyEquivalent: "t",
         handler: { [weak self] in
           self?.addColumn(address: .start)
           self?.showToast("New Start Pane")
@@ -607,9 +610,8 @@ extension PaneContainerViewController {
         id: "new_browser_pane",
         title: "New Browser Pane",
         menuTitle: "New Browser Pane Here",
-        // No keyboard shortcut: ⌘T opens the start page. A blank /
-        // Specific-URL browser pane is reachable from the palette and
-        // can be re-bound during the customisation phase.
+        // No keyboard shortcut: ⌘T opens the floating bar, whose Enter
+        // opens a browser pane at what was typed.
         handler: { [weak self] in
           guard let self else { return }
           self.addColumn(address: .newPaneHome)
@@ -624,10 +626,8 @@ extension PaneContainerViewController {
         id: "new_finder_pane",
         title: "New Finder Pane",
         menuTitle: "New Finder Pane Here",
-        // No keyboard shortcut: ⌥⌃F is taken by Toggle Fold and ⌘F by
-        // Find in Page. The palette is the discovery surface for now;
-        // a binding can be added once the customisation phase exposes
-        // a way for users to claim a free chord.
+        // No keyboard shortcut of its own: ⌘2 in the ⌘T bar
+        // (`new_pane`) opens one.
         handler: { [weak self] in
           guard let self else { return }
           self.addColumn(address: self.newFinderPaneAddress())

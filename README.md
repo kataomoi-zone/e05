@@ -62,7 +62,7 @@ The bindings below are the **defaults** — remap, clear, or reset any of them i
 | | `⌘ 1`–`⌘ 8` / `⌘ 9` | Focus that column / the last column |
 | Pane order | `⌥⌃⇧ H` / `L` | Move column left / right |
 | | `⌥⌃⇧ J` / `K` | Move pane down / up within column |
-| New pane | `⌘ T` | New start page column (`e05://start`) |
+| New pane | `⌘ T` | New column from the floating URL bar (`⌘ 1` terminal, `⌘ 2` finder, or type an address) |
 | | `⌘⇧ D` | Vertical split within column |
 | | (palette) | New Browser Column, New Terminal Column, New Finder Column |
 | Close / restore | `⌘ W` | Close pane (with confirmation for live terminals) |

@@ -536,9 +536,8 @@ final class WorklaneSectionView: NSView {
     /// gets about why their drop won't land.
     let onCrossPrivateBoundaryAttempt: () -> Void
     /// Add a start-page column to the given workspace. Bound to the
-    /// `+` button — the primary new-pane gesture, matching ⌘T. The
-    /// container resolves the "switch first if non-current" branch
-    /// internally so callers can stay workspace-agnostic.
+    /// `+` button. The container resolves the "switch first if
+    /// non-current" branch internally so callers can stay workspace-agnostic.
     let onAddStartPaneToWorkspace: (ULID) -> Void
     /// Add a browser column (blank / configured home URL) to the given
     /// workspace. Surfaced from the workspace row's chevron split-menu.

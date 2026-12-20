@@ -39,6 +39,9 @@ public final class FloatingURLBar: NSView {
   /// Called once the bar has closed, however it closed, so the host can
   /// hand the keyboard back to a pane.
   public var onDismiss: (() -> Void)?
+  /// A key chord struck while the bar has the keyboard, offered before
+  /// the menu bar sees it; true when the host took it.
+  public var onKeyEquivalent: ((NSEvent) -> Bool)?
 
   private var panel: NSPanel?
   /// What the open bar watches; see `show(in:text:)`.
@@ -107,6 +110,10 @@ public final class FloatingURLBar: NSView {
     entry.onListUpdated = { [weak self] in self?.layoutInPanel() }
   }
 
+  public override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    onKeyEquivalent?(event) == true || super.performKeyEquivalent(with: event)
+  }
+
   // MARK: - Layout
 
   private func layoutSubviews() {
@@ -151,6 +158,7 @@ public final class FloatingURLBar: NSView {
     let panel = ensurePanel(parentWindow: window)
     entry.dismissSuggestions()
     entry.setDisplayedText(text)
+    if text.isEmpty { entry.showEmptyTextSuggestions() }
     layoutInPanel()
     // An external cause can leave a panel stuck invisible while it
     // still takes keys (`logPopupAlphaRecovery`).

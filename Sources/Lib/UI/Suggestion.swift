@@ -21,10 +21,13 @@ public struct Suggestion: Equatable {
   /// For a search row the engine suggested, the phrase it searches for.
   /// Nil for the row that searches for what was typed.
   public let searchPhrase: String?
+  /// Trailing hint, such as the key that picks the row without the list.
+  public let accessory: String?
 
   public init(
     url: String, title: String, isBookmark: Bool, openPaneID: ULID? = nil,
-    isSearch: Bool = false, isDirectoryCompletion: Bool = false, searchPhrase: String? = nil
+    isSearch: Bool = false, isDirectoryCompletion: Bool = false, searchPhrase: String? = nil,
+    accessory: String? = nil
   ) {
     self.url = url
     self.title = title
@@ -33,6 +36,7 @@ public struct Suggestion: Equatable {
     self.isSearch = isSearch
     self.isDirectoryCompletion = isDirectoryCompletion
     self.searchPhrase = searchPhrase
+    self.accessory = accessory
   }
 
   public var displayTitle: String {

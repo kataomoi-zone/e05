@@ -402,7 +402,7 @@ extension PaneContainerViewController {
     return Array(rows.prefix(SearchSuggestionService.maxPhrases))
   }
 
-  /// The search engine's phrases for `query` typed into `pane`'s bar,
+  /// The search engine's phrases for `query`, typed `privately` or not,
   /// or nil when the engine is not asked: the ones already fetched,
   /// else those of an earlier query that still fit, while a request,
   /// if needed, goes out once typing pauses and refreshes the list on
@@ -411,13 +411,11 @@ extension PaneContainerViewController {
   /// What is typed reaches the engine only when it reads as a search —
   /// never an address or a path — with the setting on, and never from
   /// a private workspace.
-  func searchPhrases(for query: String, in pane: PaneModel) -> [String]? {
+  func searchPhrases(for query: String, privately: Bool) -> [String]? {
     let preferences = PreferencesStore.shared.preferences
     guard
       Self.mayAskSearchEngine(
-        query, enabled: preferences.suggestsSearches,
-        // A pane not found in any workspace is treated as private.
-        inPrivateWorkspace: workspaceContaining(pane: pane)?.isPrivate ?? true),
+        query, enabled: preferences.suggestsSearches, inPrivateWorkspace: privately),
       SearchSuggestionService.endpoint(
         forSearchTemplate: preferences.searchTemplate, query: query) != nil
     else {
@@ -664,12 +662,18 @@ extension PaneContainerViewController {
     return InternalPaneDestination.allCases.filter { $0.rawValue.hasPrefix(needle) }
   }
 
-  /// Handle URL bar navigation: same-type navigates in place, cross-type switches content.
-  /// Open what was typed for `pane`. False when nothing opened (the
-  /// input names nothing, or a path that isn't there), so the bar can
-  /// stay up for the user to fix it.
-  @discardableResult
-  func handleURLBarNavigate(pane: PaneModel, input: String) -> Bool {
+  /// Where typed `input` leads.
+  enum TypedDestination: Equatable {
+    /// A pane address to open.
+    case address(PaneAddress)
+    /// Handed to another app; nothing is left to open here.
+    case openedElsewhere
+    /// Nothing; the user has been told why.
+    case nothing
+  }
+
+  /// Resolve what was typed into the URL bar to a destination.
+  func resolveTypedInput(_ input: String) -> TypedDestination {
     var newAddress: PaneAddress
     if let parsed = PaneAddress.fromUserInput(input) {
       // Accept any parsed URL, including `.unknown`-kind e05 hosts.
@@ -688,7 +692,7 @@ extension PaneContainerViewController {
       // Neither a URL nor a usable search query (e.g. a malformed
       // search template) — tell the user instead of swallowing it.
       showToast("Couldn't open \"\(input)\"", style: .error)
-      return false
+      return .nothing
     }
 
     // A local path names one of four destinations and only the
@@ -702,14 +706,43 @@ extension PaneContainerViewController {
         newAddress = addr
       case .externalOpen(let url):
         NSWorkspace.shared.open(url)
-        return true
+        return .openedElsewhere
       case .missing(let url):
         // Same wording as the finder pane's own dead-path toast below:
         // typing a path that isn't there is one mistake and deserves one
         // message, whichever pane the URL bar happens to be attached to.
         showToast("No such path: \(url.path(percentEncoded: false))", style: .error)
-        return false
+        return .nothing
       }
+    }
+    return .address(newAddress)
+  }
+
+  /// Open what was typed in a new column. False when nothing opened.
+  func openTypedInputInNewColumn(_ input: String) -> Bool {
+    switch resolveTypedInput(input) {
+    case .nothing: return false
+    case .openedElsewhere: return true
+    case .address(let address):
+      // A terminal starts where New Terminal Pane would start it.
+      addColumn(
+        address: address,
+        dependencies: address.kind == .terminal
+          ? newTerminalPaneDependencies : .init(initialTransition: .typed))
+      return true
+    }
+  }
+
+  /// Open what was typed in `pane`: same-type navigates in place,
+  /// cross-type switches content. False when nothing opened (the input
+  /// names nothing, or a path that isn't there), so the bar can stay up
+  /// for the user to fix it.
+  func handleURLBarNavigate(pane: PaneModel, input: String) -> Bool {
+    let newAddress: PaneAddress
+    switch resolveTypedInput(input) {
+    case .nothing: return false
+    case .openedElsewhere: return true
+    case .address(let address): newAddress = address
     }
 
     if pane.address.requiresContentSwitch(to: newAddress) {
@@ -882,21 +915,86 @@ extension PaneContainerViewController {
   /// Open the floating bar holding `pane`'s address, for Enter to
   /// take `pane` somewhere else.
   func openFloatingURLBar(for pane: PaneModel) {
+    floatingURLBarPane = pane
+    floatingURLBarOpensColumn = false
+    showFloatingURLBar(text: pane.isBlankBrowser ? "" : pane.address.displayString)
+  }
+
+  /// Open an empty floating bar whose Enter opens a new column (⌘T).
+  func openNewColumnBar() {
+    floatingURLBarPane = nil
+    floatingURLBarOpensColumn = true
+    showFloatingURLBar(text: "")
+  }
+
+  private func showFloatingURLBar(text: String) {
     guard let window = view.window else { return }
     commandPalette.dismiss()
-    floatingURLBarPane = pane
-    floatingURLBar.show(in: window, text: pane.isBlankBrowser ? "" : pane.address.displayString)
+    floatingURLBar.show(in: window, text: text)
     prepareSuggestions()
+  }
+
+  /// Whether what is typed into the floating bar stays out of the
+  /// search engine and the learning store: it is for a private
+  /// workspace. A pane not found in any workspace counts as private.
+  private var floatingURLBarIsPrivate: Bool {
+    if floatingURLBarOpensColumn { return currentWorkspace.isPrivate }
+    guard let pane = floatingURLBarPane else { return true }
+    return workspaceContaining(pane: pane)?.isPrivate ?? true
+  }
+
+  /// The ⌘T bar's rows before anything is typed: the two panes that
+  /// have no address to type, under the keys that open them, then the
+  /// pages visited last.
+  func newColumnSuggestions() -> [Suggestion] {
+    let panes = [
+      Suggestion(
+        url: PaneAddress.terminal.url.absoluteString,
+        title: InternalPaneDestination.terminal.title, isBookmark: false, accessory: "\u{2318}1"),
+      Suggestion(
+        url: newFinderPaneAddress().displayString,
+        title: InternalPaneDestination.finder.title, isBookmark: false, accessory: "\u{2318}2"),
+    ]
+    let recent = Self.recentPages(
+      in: historySuggestionPool.contents().entries.map(\.suggestion),
+      searchHosts: Self.currentSearchEngineHosts(), limit: Self.maxSuggestionRows - panes.count)
+    return panes + recent
+  }
+
+  /// The first `limit` pages of `history` (newest first), each search
+  /// once however many of its variants were visited.
+  static func recentPages(in history: [Suggestion], searchHosts: Set<String>, limit: Int)
+    -> [Suggestion]
+  {
+    var pages: [Suggestion] = []
+    var seenSearchKeys: Set<String> = []
+    for page in history where !page.title.isEmpty {
+      if let key = searchEngineQueryKey(for: page.url, hosts: searchHosts),
+        !seenSearchKeys.insert(key).inserted
+      {
+        continue
+      }
+      pages.append(page)
+      if pages.count == limit { break }
+    }
+    return pages
   }
 
   /// Wire the floating bar to the panes. Called once from `viewDidLoad`.
   func setupFloatingURLBar() {
     let entry = floatingURLBar.entry
     entry.onNavigate = { [weak self] input in
-      guard let self, let pane = self.floatingURLBarPane else { return }
-      if self.handleURLBarNavigate(pane: pane, input: input) {
-        self.floatingURLBar.dismiss()
-      }
+      // Enter on an empty field with nothing selected opens nothing.
+      guard let self, !input.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+      // A pane closed while the bar was up (a shell that exited) leaves
+      // the typed address a column of its own.
+      let opened =
+        if !self.floatingURLBarOpensColumn, let pane = self.floatingURLBarPane {
+          self.handleURLBarNavigate(pane: pane, input: input)
+        } else {
+          self.openTypedInputInNewColumn(input)
+        }
+      if opened { self.floatingURLBar.dismiss() }
     }
     entry.onSwitchToPane = { [weak self] paneID in
       self?.floatingURLBar.dismiss()
@@ -908,9 +1006,7 @@ extension PaneContainerViewController {
     // Private workspaces are excluded, mirroring the history recordVisit
     // skip — a private session shouldn't leave a trail.
     entry.onSuggestionAccepted = { [weak self] input, url in
-      guard let self, let pane = self.floatingURLBarPane,
-        let workspace = self.workspaceContaining(pane: pane), !workspace.isPrivate
-      else { return }
+      guard let self, !self.floatingURLBarIsPrivate, !input.isEmpty else { return }
       InputHistoryStore.shared.record(input: input, url: url)
     }
     entry.onBeginEditing = { [weak self] in self?.prepareSuggestions() }
@@ -918,14 +1014,35 @@ extension PaneContainerViewController {
     // never reaches the search engine.
     entry.onSuggestionsDismissed = { [weak self] in self?.searchSuggestionService.cancel() }
     entry.onTextChanged = { [weak self] query, preferSearchTop in
-      guard let self, let pane = self.floatingURLBarPane, !query.isEmpty else { return [] }
+      guard let self, !query.isEmpty else { return [] }
       return self.searchSuggestions(
         query: query, preferSearchTop: preferSearchTop,
-        searchPhrases: self.searchPhrases(for: query, in: pane))
+        searchPhrases: self.searchPhrases(for: query, privately: self.floatingURLBarIsPrivate))
+    }
+    entry.emptyTextSuggestions = { [weak self] in
+      guard let self, self.floatingURLBarOpensColumn else { return [] }
+      return self.newColumnSuggestions()
+    }
+    // ⌘1 / ⌘2 open a terminal / finder from the ⌘T bar, what the two
+    // rows offer, without reaching for them.
+    floatingURLBar.onKeyEquivalent = { [weak self] event in
+      guard let self, self.floatingURLBarOpensColumn,
+        event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command
+      else { return false }
+      let id: String
+      switch event.charactersIgnoringModifiers {
+      case "1": id = "new_terminal_pane"
+      case "2": id = "new_finder_pane"
+      default: return false
+      }
+      self.floatingURLBar.dismiss()
+      if let action = self.actions().first(where: { $0.id == id }) { self.run(action) }
+      return true
     }
     floatingURLBar.onDismiss = { [weak self] in
       guard let self else { return }
       self.floatingURLBarPane = nil
+      self.floatingURLBarOpensColumn = false
       self.focusCurrentPane()
     }
   }

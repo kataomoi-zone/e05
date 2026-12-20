@@ -55,12 +55,6 @@ public final class URLEntryController: NSObject, NSTextFieldDelegate {
   /// that ⌘L sets up isn't misread as a deletion (which would suppress
   /// the inline completion on the first keystroke).
   private var justBeganEditing = false
-  /// Last text pushed through `setDisplayedText` (the live address), so
-  /// a selection preview can revert to it on blur instead of leaving an
-  /// unrelated previewed URL in the field.
-  /// Readable so a caller can tell a field that merely has focus from
-  /// one that has been typed into: equal means nothing was typed.
-  public private(set) var displayedText = ""
 
   /// Called when user submits a URL (presses Enter).
   public var onNavigate: ((String) -> Void)?
@@ -86,15 +80,15 @@ public final class URLEntryController: NSObject, NSTextFieldDelegate {
   /// input→selection association. Fires for both navigate and
   /// switch-to-pane picks.
   public var onSuggestionAccepted: ((_ input: String, _ url: String) -> Void)?
+  /// Rows to list while the field is empty, none selected, so Enter on
+  /// nothing typed opens nothing. Nil or empty closes the list instead.
+  public var emptyTextSuggestions: (() -> [Suggestion])?
   /// Called after the list's rows change or it closes, for the field's
   /// host to place and show it, or put it away.
   var onListUpdated: (() -> Void)?
   /// Called when the field has lost the keyboard to something outside
   /// it and its list, after the list closed.
   var onEditingEnded: (() -> Void)?
-
-  /// Whether the URL field is currently being edited.
-  public var isEditing: Bool { field.currentEditor() != nil }
 
   init(field: NSTextField, suggestionList: SuggestionListView) {
     self.field = field
@@ -134,10 +128,15 @@ public final class URLEntryController: NSObject, NSTextFieldDelegate {
   }
 
   /// Show `text` in the field as the live address (not typed by the
-  /// user).
+  /// user), starting a new session: what was typed in the last one no
+  /// longer counts. `controlTextDidBeginEditing` resets the same state,
+  /// but only once the first key is typed, and ↓ or Enter can come first.
   public func setDisplayedText(_ text: String) {
     writeFieldText(text)
-    displayedText = text
+    lastFieldLength = text.count
+    lastUserTypedText = text
+    hadInlineCompletion = false
+    isPreviewingSelection = false
   }
 
   func acceptSuggestion(_ suggestion: Suggestion) {
@@ -268,7 +267,7 @@ public final class URLEntryController: NSObject, NSTextFieldDelegate {
     // trailing "Switch to Pane" hint so the user knows Enter (or a
     // click) lifts the existing pane into focus rather than queueing
     // a fresh navigation.
-    let accessory: String? = suggestion.openPaneID != nil ? "Switch to Pane" : nil
+    let accessory = suggestion.accessory ?? (suggestion.openPaneID != nil ? "Switch to Pane" : nil)
     return SuggestionCellModel(
       primary: displayTitle,
       secondary: suggestion.url,
@@ -292,6 +291,9 @@ public final class URLEntryController: NSObject, NSTextFieldDelegate {
     }
     if urlString.hasPrefix("\(PaneAddress.internalScheme)://finder") {
       return NSImage(systemSymbolName: "folder", accessibilityDescription: nil)
+    }
+    if urlString.hasPrefix("\(PaneAddress.internalScheme)://terminal") {
+      return NSImage(systemSymbolName: "apple.terminal", accessibilityDescription: nil)
     }
     if let url = URL(string: urlString),
       let host = url.host(percentEncoded: false),
@@ -354,7 +356,7 @@ public final class URLEntryController: NSObject, NSTextFieldDelegate {
     hadInlineCompletion = false
     lastFieldLength = text.count
     guard !text.isEmpty else {
-      dismissSuggestions()
+      showEmptyTextSuggestions()
       return
     }
     // History and bookmarks answer in a few milliseconds, so the list
@@ -379,6 +381,26 @@ public final class URLEntryController: NSObject, NSTextFieldDelegate {
     ) { _ in
       DispatchQueue.main.async(execute: rebuild)
     }
+  }
+
+  /// List `emptyTextSuggestions` with none selected, or close the list
+  /// when there are none. Also cancels a rebuild queued for text that
+  /// has since been erased.
+  public func showEmptyTextSuggestions() {
+    let rows = emptyTextSuggestions?() ?? []
+    guard !rows.isEmpty else {
+      dismissSuggestions()
+      return
+    }
+    searchDebounceTimer?.invalidate()
+    searchDebounceTimer = nil
+    suggestionGeneration &+= 1
+    lastBuiltSuggestionsText = ""
+    lastBuiltRejectedCompletion = false
+    currentSuggestions = rows
+    suggestionList.update(
+      items: rows.map { Self.cellModel(from: $0, query: "") }, autoSelectFirst: false)
+    onListUpdated?()
   }
 
   /// Put the search engine's phrases for `text` into the list, which
@@ -627,13 +649,6 @@ public final class URLEntryController: NSObject, NSTextFieldDelegate {
         responder.isDescendant(of: self.suggestionList)
       {
         return
-      }
-      // A selection preview replaced the field with a candidate URL the
-      // user never committed; on real blur restore the live address
-      // rather than leaving the unrelated preview text behind.
-      if self.isPreviewingSelection {
-        self.writeFieldText(self.displayedText)
-        self.isPreviewingSelection = false
       }
       self.dismissSuggestions()
       self.onEditingEnded?()
