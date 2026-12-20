@@ -278,7 +278,6 @@ public final class PaneContainerViewController: NSViewController {
   var lastShownTitle: String = ""
   static let titleDebounceInterval: TimeInterval = 0.1
 
-  public let commandPalette = CommandPaletteView()
   /// Where an address is typed (`openFloatingURLBar(for:)`).
   public let floatingURLBar = FloatingURLBar()
   /// The pane the floating bar was opened for, which Enter navigates
@@ -287,13 +286,11 @@ public final class PaneContainerViewController: NSViewController {
   /// Whether the floating bar's Enter opens a new column (⌘T) rather
   /// than navigating `floatingURLBarPane`.
   var floatingURLBarOpensColumn = false
-  /// Actions from the most recent `searchActions` call, retained so that
-  /// the command palette can look up the handler by index on Execute.
-  var cachedActionResults: [Action] = []
-  /// Snapshot of `actions()` taken when the palette opens. The action
-  /// list doesn't change while the palette is visible, so caching at
-  /// `show` time avoids re-building the full array (with all its
-  /// closure captures) on every keystroke.
+  /// Snapshot of `actions()` taken at the first command search of a
+  /// floating bar session and dropped when the bar closes. The list
+  /// doesn't change while the bar is open, so keeping it avoids
+  /// rebuilding the full array (with all its closure captures) on every
+  /// keystroke.
   var cachedAllActions: [Action] = []
   /// Snapshot pushed in from `AppDelegate.setupMenuKeyBindings` so the
   /// menu-item tag stamped at build time indexes against the same array
@@ -362,7 +359,6 @@ public final class PaneContainerViewController: NSViewController {
     installScrollEventMonitor()
     installKeyEventMonitor()
     installMouseMovedMonitor()
-    setupCommandPalette()
     setupFloatingURLBar()
     // Widths are floored to the display's pixels, so a move to a display
     // of another scale leaves them half a pixel out. The root is a plain

@@ -869,48 +869,15 @@ extension PaneContainerViewController {
     wireURLBarHoverScheduler(pane: pane)
   }
 
-  // MARK: - Command Palette
-
-  /// Wire up command palette callbacks. Called once from `viewDidLoad`
-  /// (not per-toggle) because the palette is a long-lived `let` property.
-  func setupCommandPalette() {
-    commandPalette.onSearch = { [weak self] query in
-      self?.searchActions(query: query) ?? []
-    }
-    commandPalette.onExecute = { [weak self] index in
-      guard let self, self.cachedActionResults.indices.contains(index) else { return }
-      self.run(self.cachedActionResults[index])
-    }
-    commandPalette.onDismiss = { [weak self] in
-      // Re-arm the responder chain on the focused pane. Focus alone
-      // never wakes a suspended pane (see `setFocus`), so the
-      // palette can re-focus freely without reversing a just-fired
-      // `Suspend Pane` action.
-      self?.focusCurrentPane()
-    }
-  }
-
-  /// Toggle the global command palette overlay.
-  public func toggleCommandPalette() {
-    guard let window = view.window else { return }
-    if !commandPalette.isVisible {
-      // Snapshot the action list once per show — it won't change
-      // while the palette is open.
-      cachedAllActions = actions()
-      floatingURLBar.dismiss()
-    }
-    commandPalette.toggle(in: window)
-  }
-
   /// Re-focus the currently active pane's content view.
   ///
   /// Routed through `setFocus` rather than a direct
-  /// `makeFirstResponder` so palette dismissal flows through the same
+  /// `makeFirstResponder` so the floating bar's dismissal flows through the same
   /// clear-then-arm cascade that split and arrow-key focus hops use.
   /// A bare `makeFirstResponder` on the already-focused pane is a
   /// no-op from AppKit's perspective, so the ghostty surface kept
   /// whatever focus flag the dismissal handoff had put it in — in
-  /// particular, a cross-pane `Focus: <other>` palette action left
+  /// particular, a cross-pane `Focus: <other>` command left
   /// the outgoing pane's surface with `ghostty_surface_set_focus(true)`
   /// because `becomeFirstResponder` never re-fired to re-arm the
   /// guard. Re-entering `setFocus` here clears every surface in the
@@ -924,28 +891,16 @@ extension PaneContainerViewController {
       scroll: false)
   }
 
-  /// Search the action registry for the command palette.
-  /// Returns `SuggestionCellModel` values for display; the matched
-  /// `Action` objects are cached in `cachedActionResults` for execution.
-  func searchActions(query: String) -> [SuggestionCellModel] {
-    let matched: [Action]
-    if query.isEmpty {
-      matched = cachedAllActions
-    } else {
-      matched = FuzzyMatcher.rank(
-        query: query,
-        items: cachedAllActions,
-        keys: { [$0.title, $0.id] }
-      ).map(\.item)
-    }
-    cachedActionResults = matched
-    return matched.map { action in
-      SuggestionCellModel(
-        primary: action.title,
-        secondary: "",
-        accessory: action.keyLabel
-      )
-    }
+  /// The commands `query` names, best first: every one, in menu order,
+  /// for an empty query.
+  func searchActions(query: String) -> [Action] {
+    if cachedAllActions.isEmpty { cachedAllActions = actions() }
+    guard !query.isEmpty else { return cachedAllActions }
+    return FuzzyMatcher.rank(
+      query: query,
+      items: cachedAllActions,
+      keys: { [$0.title, $0.id] }
+    ).map(\.item)
   }
 
   // MARK: - Vertical Split

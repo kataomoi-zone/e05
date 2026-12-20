@@ -704,7 +704,7 @@ extension PaneContainerViewController {
         title: "Command Palette",
         keyEquivalent: "p",
         modifierMask: [.command, .shift],
-        handler: { [weak self] in self?.toggleCommandPalette() }
+        handler: { [weak self] in self?.openCommandBar() }
       ),
       Action(
         id: "toggle_sidebar_pin",

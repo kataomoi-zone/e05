@@ -1,19 +1,21 @@
 import AppKit
 
-/// The one place an address is typed: a field with its suggestions
-/// under it, floating at the top-center of the window over whatever
-/// pane it was opened for.
+/// The one place an address or a command is typed: a field with its
+/// suggestions under it, floating at the top-center of the window over
+/// whatever pane it was opened for. Text starting with
+/// ``URLEntryController/commandPrefix`` searches the commands.
 ///
-/// Built like `CommandPaletteView`: a glass card in a child `NSPanel`,
-/// so hover and clicks over it never reach the page below, laid out by
-/// frame inside a flipped view. Typing is `URLEntryController`'s; this
-/// view only places the list and opens and closes.
+/// A glass card in a child `NSPanel`, so hover and clicks over it never
+/// reach the page below, laid out by frame inside a flipped view: the
+/// list sets its own height (`SuggestionListView.update(items:)`), which
+/// Auto Layout around self-sized content would fight. Typing is
+/// `URLEntryController`'s; this view only places the list and opens and
+/// closes.
 @MainActor
 public final class FloatingURLBar: NSView {
   private let field = NSTextField()
   private let divider = NSBox()
-  private let suggestionList = SuggestionListView(
-    primaryFontSize: 14, rowVerticalPadding: 9, rowHorizontalPadding: 16)
+  private let suggestionList = SuggestionListView()
   /// Typing into `field` over `suggestionList`.
   public let entry: URLEntryController
   private let glass = NSGlassEffectView()
@@ -26,9 +28,11 @@ public final class FloatingURLBar: NSView {
   private let topPadding: CGFloat = 14
   private let dividerPadding: CGFloat = 10
   private let topMargin: CGFloat = 40
-  /// How far the glass extends past the visible card on every side, so
-  /// the Liquid Glass rim falls outside the rounded clip (see
-  /// `CommandPaletteView.rimClipInset`).
+  /// How far the glass extends past the visible card on every side.
+  /// The Liquid Glass material draws a refractive rim hugging its own
+  /// edge (no API turns it off), which reads as a hairline arc at each
+  /// rounded corner over light content. Oversizing the glass pushes the
+  /// rim outside the rounded clip, so only rim-free interior shows.
   private let rimClipInset: CGFloat = 4
 
   private var inputAreaHeight: CGFloat { topPadding + inputHeight + dividerPadding + 1 }
@@ -66,9 +70,11 @@ public final class FloatingURLBar: NSView {
   }
 
   private func setup() {
-    // The clip sits two levels above the glass, which is oversized by
-    // `rimClipInset` (same structure and reasons as
-    // `CommandPaletteView.setup`).
+    // The clip sits on `self`, two levels above the glass, which is
+    // oversized by `rimClipInset`. Masking the glass's direct parent is
+    // bypassed by the Liquid Glass compositor, so an intermediate holder
+    // carries it; `glass.cornerRadius` stays 0, its rim lying wholly in
+    // the clipped-off band.
     wantsLayer = true
     layer?.cornerCurve = .continuous
     layer?.masksToBounds = true
@@ -92,7 +98,7 @@ public final class FloatingURLBar: NSView {
       glass.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: rimClipInset),
     ])
 
-    field.placeholderString = "Enter URL or search\u{2026}"
+    field.placeholderString = "Enter URL or search, > for commands\u{2026}"
     field.font = .systemFont(ofSize: 20, weight: .light)
     field.textColor = .labelColor
     // `isBezeled`, not `isBordered`: a fresh field is bezeled, and the
@@ -158,7 +164,11 @@ public final class FloatingURLBar: NSView {
     let panel = ensurePanel(parentWindow: window)
     entry.dismissSuggestions()
     entry.setDisplayedText(text)
-    if text.isEmpty { entry.showEmptyTextSuggestions() }
+    if text.isEmpty {
+      entry.showEmptyTextSuggestions()
+    } else if entry.isCommandSearch(text) {
+      entry.showCommands(for: text)
+    }
     layoutInPanel()
     // An external cause can leave a panel stuck invisible while it
     // still takes keys (`logPopupAlphaRecovery`).
@@ -168,7 +178,13 @@ public final class FloatingURLBar: NSView {
     }
     panel.makeKeyAndOrderFront(nil)
     panel.makeFirstResponder(field)
-    field.selectText(nil)
+    if entry.isCommandSearch(text) {
+      // The prefix stays: the first key types after it.
+      field.currentEditor()?.selectedRange = NSRange(
+        location: (text as NSString).length, length: 0)
+    } else {
+      field.selectText(nil)
+    }
 
     removeObservers()
     let center = NotificationCenter.default

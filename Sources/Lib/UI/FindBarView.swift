@@ -763,7 +763,7 @@ public final class FindBarView: NSView, NSTextFieldDelegate {
 /// Borderless panel that opts into key-window status. The default for
 /// a borderless NSPanel is `canBecomeKey = false`, which would block
 /// keyboard input to the search field. Same shape as
-/// `CommandPalettePanel`.
+/// `FloatingURLBarPanel`.
 private final class FindBarPanel: NSPanel {
   override var canBecomeKey: Bool { true }
   override var canBecomeMain: Bool { false }

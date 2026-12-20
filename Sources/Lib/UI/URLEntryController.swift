@@ -83,6 +83,24 @@ public final class URLEntryController: NSObject, NSTextFieldDelegate {
   /// Rows to list while the field is empty, none selected, so Enter on
   /// nothing typed opens nothing. Nil or empty closes the list instead.
   public var emptyTextSuggestions: (() -> [Suggestion])?
+  /// What a command search starts with; the rest of the text names the
+  /// command.
+  public static let commandPrefix = ">"
+  /// The commands whose name matches `query` (the text after
+  /// ``commandPrefix``), best first, each with the row that shows it.
+  /// Nil leaves text starting with the prefix to the address lookup.
+  public var commandRows: ((_ query: String) -> [(id: String, row: SuggestionCellModel)])?
+  /// Called with a listed command's id when the user picks it.
+  public var onRunCommand: ((String) -> Void)?
+  /// The ids of the commands listed, in row order; empty while the
+  /// list holds addresses.
+  private var listedCommandIDs: [String] = []
+
+  /// Whether `text` is a command search rather than an address.
+  public func isCommandSearch(_ text: String) -> Bool {
+    commandRows != nil && text.hasPrefix(Self.commandPrefix)
+  }
+
   /// Called after the list's rows change or it closes, for the field's
   /// host to place and show it, or put it away.
   var onListUpdated: (() -> Void)?
@@ -111,7 +129,12 @@ public final class URLEntryController: NSObject, NSTextFieldDelegate {
     // where the auto-selected row may no longer reflect the live field
     // text.
     suggestionList.onSelectIndex = { [weak self] index in
-      guard let self, self.currentSuggestions.indices.contains(index) else { return }
+      guard let self else { return }
+      if self.listedCommandIDs.indices.contains(index) {
+        self.runCommand(self.listedCommandIDs[index])
+        return
+      }
+      guard self.currentSuggestions.indices.contains(index) else { return }
       let suggestion = self.currentSuggestions[index]
       // Clicking a folder completion drills deeper (keeps the dropdown
       // open) rather than navigating; Enter commits the path.
@@ -196,12 +219,19 @@ public final class URLEntryController: NSObject, NSTextFieldDelegate {
   /// must go through here rather than `suggestionList.dismiss()`
   /// directly.
   public func dismissSuggestions() {
-    searchDebounceTimer?.invalidate()
-    searchDebounceTimer = nil
-    suggestionGeneration &+= 1
+    listedCommandIDs = []
+    cancelPendingLookup()
     suggestionList.dismiss()
     onListUpdated?()
     onSuggestionsDismissed?()
+  }
+
+  /// Drop a lookup that is queued or waiting for typing to pause, so it
+  /// never replaces the list.
+  private func cancelPendingLookup() {
+    searchDebounceTimer?.invalidate()
+    searchDebounceTimer = nil
+    suggestionGeneration &+= 1
   }
 
   /// Push `text` into the URL field while keeping the cell value and
@@ -359,6 +389,10 @@ public final class URLEntryController: NSObject, NSTextFieldDelegate {
       showEmptyTextSuggestions()
       return
     }
+    if isCommandSearch(text) {
+      showCommands(for: text)
+      return
+    }
     // History and bookmarks answer in a few milliseconds, so the list
     // follows every keystroke. A finder path lists a directory on disk,
     // which waits for the typing to pause. Either way the rebuild runs
@@ -392,15 +426,37 @@ public final class URLEntryController: NSObject, NSTextFieldDelegate {
       dismissSuggestions()
       return
     }
-    searchDebounceTimer?.invalidate()
-    searchDebounceTimer = nil
-    suggestionGeneration &+= 1
+    cancelPendingLookup()
     lastBuiltSuggestionsText = ""
     lastBuiltRejectedCompletion = false
+    listedCommandIDs = []
     currentSuggestions = rows
     suggestionList.update(
       items: rows.map { Self.cellModel(from: $0, query: "") }, autoSelectFirst: false)
     onListUpdated?()
+  }
+
+  /// List the commands `text` names, the best one selected, or close
+  /// the list when it names none. Commands come from memory, so the
+  /// list follows each keystroke without waiting.
+  public func showCommands(for text: String) {
+    let query = text.dropFirst(Self.commandPrefix.count).trimmingCharacters(in: .whitespaces)
+    let rows = commandRows?(query) ?? []
+    guard !rows.isEmpty else {
+      dismissSuggestions()
+      return
+    }
+    cancelPendingLookup()
+    lastBuiltSuggestionsText = text
+    currentSuggestions = []
+    listedCommandIDs = rows.map(\.id)
+    suggestionList.update(items: rows.map(\.row))
+    onListUpdated?()
+  }
+
+  private func runCommand(_ id: String) {
+    dismissSuggestions()
+    onRunCommand?(id)
   }
 
   /// Put the search engine's phrases for `text` into the list, which
@@ -437,6 +493,7 @@ public final class URLEntryController: NSObject, NSTextFieldDelegate {
   }
 
   private func show(_ suggestions: [Suggestion], for text: String) {
+    listedCommandIDs = []
     currentSuggestions = suggestions
     // Directory completions don't auto-highlight a row: the typed path
     // must stay the Enter target so a fully typed folder (…/dotfiles/)
@@ -541,6 +598,15 @@ public final class URLEntryController: NSObject, NSTextFieldDelegate {
     -> Bool
   {
     if selector == #selector(NSResponder.insertNewline(_:)) {
+      if isCommandSearch(field.stringValue) {
+        // Enter runs the highlighted command; with none listed, nothing.
+        if !suggestionList.isHidden, let index = suggestionList.selectedIndex,
+          listedCommandIDs.indices.contains(index)
+        {
+          runCommand(listedCommandIDs[index])
+        }
+        return true
+      }
       if !suggestionList.isHidden,
         let index = suggestionList.selectedIndex,
         currentSuggestions.indices.contains(index)

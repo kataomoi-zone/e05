@@ -370,4 +370,53 @@ struct URLEntryControllerTests {
     try await Task.sleep(for: .milliseconds(30))
     #expect(harness.entry.suggestionList.isHidden)
   }
+
+  /// Commands named "Split" and "Close Pane", answering every query.
+  @MainActor private static let commands = [("split", "Split"), ("close_pane", "Close Pane")].map {
+    (id: $0.0, row: SuggestionCellModel(primary: $0.1, secondary: "", accessory: nil))
+  }
+
+  @Test("text after the prefix searches commands, not addresses, and Enter runs the top one")
+  @MainActor func commandSearchRunsTopCommand() async throws {
+    let harness = TypingHarness()
+    defer { harness.close() }
+    var queries: [String] = []
+    harness.entry.commandRows = {
+      queries.append($0)
+      return Self.commands
+    }
+    var ran: [String] = []
+    var navigated: [String] = []
+    harness.entry.onRunCommand = { ran.append($0) }
+    harness.entry.onNavigate = { navigated.append($0) }
+    try await harness.type(">sp")
+    #expect(queries == ["sp"])
+    #expect(harness.rejections.isEmpty)
+    #expect(harness.entry.suggestionList.selectedIndex == 0)
+    harness.editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+    #expect(ran == ["split"])
+    #expect(navigated.isEmpty)
+  }
+
+  @Test("moving down a command list picks the command without writing it into the field")
+  @MainActor func commandListMoveDown() async throws {
+    let harness = TypingHarness()
+    defer { harness.close() }
+    harness.entry.commandRows = { _ in Self.commands }
+    var ran: [String] = []
+    harness.entry.onRunCommand = { ran.append($0) }
+    try await harness.type(">")
+    harness.editor.doCommand(by: #selector(NSResponder.moveDown(_:)))
+    #expect(harness.entry.field.stringValue == ">")
+    harness.editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+    #expect(ran == ["close_pane"])
+  }
+
+  @Test("without commands to search, the prefix is looked up as an address")
+  @MainActor func prefixWithoutCommandsIsAnAddress() async throws {
+    let harness = TypingHarness()
+    defer { harness.close() }
+    try await harness.type(">")
+    #expect(harness.rejections == [false])
+  }
 }

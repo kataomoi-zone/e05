@@ -92,7 +92,7 @@ The bindings below are the **defaults** — remap, clear, or reset any of them i
 | | (right-click) | Open, Show Package Contents, Open With, Get Info, Rename, Compress, Duplicate, Make Alias, Quick Look, Copy, Copy as Pathname, Paste, Share, Show in Finder, New Folder with Selection |
 | Pages | `⌘ Y` / `⌘⌥ B` / `⌘⌥ L` | Open History / Bookmarks / Downloads, or focus the one already open |
 | Sidebar | `⌘⌥ T` / `E` | Open Tabs / Extensions |
-| UI | `⌘⇧ P` | Command palette |
+| UI | `⌘⇧ P` | Command palette: the floating URL bar opened on `>` (typing `>` in any floating bar does the same) |
 | | `⌘ B` | Toggle sidebar pin |
 | | `⌘ ,` | Settings |
 

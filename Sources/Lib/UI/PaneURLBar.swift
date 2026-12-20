@@ -210,12 +210,6 @@ public final class PaneURLBar: NSView, NSMenuDelegate {
   }
 
   deinit {
-    // `viewDidMoveToWindow` installs a `didResizeNotification`
-    // observer on the current window. NotificationCenter stores the
-    // observer as an unowned reference, so a zombie dispatch after
-    // dealloc would crash. Remove here to match `CommandPaletteView`
-    // / `OverlayScrollView`, which use the same pattern.
-    NotificationCenter.default.removeObserver(self)
     // The extensions observer is the block-based form, which keeps
     // its closure alive inside NotificationCenter until the token
     // is removed explicitly.

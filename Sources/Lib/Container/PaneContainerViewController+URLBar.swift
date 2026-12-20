@@ -927,6 +927,14 @@ extension PaneContainerViewController {
     showFloatingURLBar(text: "")
   }
 
+  /// Open the floating bar on a command search (⌘⇧P). Clearing the
+  /// prefix turns it into the focused pane's address bar.
+  public func openCommandBar() {
+    floatingURLBarPane = focusedPane
+    floatingURLBarOpensColumn = false
+    showFloatingURLBar(text: URLEntryController.commandPrefix)
+  }
+
   /// Open the ⌘T bar for the workspace `wsId`, switching to it first
   /// when it is in the background so the column opens in sight.
   func openNewColumnBar(inWorkspaceId wsId: ULID) {
@@ -940,7 +948,6 @@ extension PaneContainerViewController {
 
   private func showFloatingURLBar(text: String) {
     guard let window = view.window else { return }
-    commandPalette.dismiss()
     floatingURLBar.show(in: window, text: text)
     prepareSuggestions()
   }
@@ -1036,6 +1043,23 @@ extension PaneContainerViewController {
         query: query, preferSearchTop: preferSearchTop,
         searchPhrases: self.searchPhrases(for: query, privately: self.floatingURLBarIsPrivate))
     }
+    entry.commandRows = { [weak self] query in
+      (self?.searchActions(query: query) ?? []).map { action in
+        (
+          action.id,
+          SuggestionCellModel(primary: action.title, secondary: "", accessory: action.keyLabel)
+        )
+      }
+    }
+    // The bar closes first, so a command that opens it again (New
+    // Pane…) finds it closed.
+    entry.onRunCommand = { [weak self] id in
+      guard let self, let action = self.cachedAllActions.first(where: { $0.id == id }) else {
+        return
+      }
+      self.floatingURLBar.dismiss()
+      self.run(action)
+    }
     entry.emptyTextSuggestions = { [weak self] in
       guard let self, self.floatingURLBarOffersNewPanes else { return [] }
       return self.newPaneSuggestions()
@@ -1068,6 +1092,7 @@ extension PaneContainerViewController {
       guard let self else { return }
       self.floatingURLBarPane = nil
       self.floatingURLBarOpensColumn = false
+      self.cachedAllActions = []
       self.focusCurrentPane()
     }
   }

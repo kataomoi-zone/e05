@@ -762,19 +762,19 @@ final class SidebarViewController: NSViewController {
   }
 
   /// Whether hover triggers should currently fire. Disabled while the
-  /// command palette or the floating URL bar is visible, a text field holds
+  /// floating bar is visible, a text field holds
   /// first responder, a modal window or a sheet (a download's save
   /// panel, say) is showing, or a workspace switch / sidebar animation
   /// is in flight. A sheet greys the window and takes its clicks, so a
   /// sidebar opening behind it is one the user can't use.
   private var hoverTriggerAllowed: Bool {
     guard let container else { return false }
-    if container.commandPalette.isVisible || container.floatingURLBar.isVisible { return false }
+    if container.floatingURLBar.isVisible { return false }
     if container.isAnimatingWorkspaceSwitch { return false }
     if isAnimating { return false }
     if NSApp.modalWindow != nil || view.window?.attachedSheet != nil { return false }
-    // Text-field first responder — URL bar, command palette input,
-    // any suggestion field. NSTextField delegates to an
+    // Text-field first responder — the floating bar, any suggestion
+    // field. NSTextField delegates to an
     // NSTextView-based field editor; both inherit from NSText.
     //
     // One exception, the same one pane hover-focus makes: focusing a
@@ -795,9 +795,7 @@ final class SidebarViewController: NSViewController {
   /// hover trigger instead of just seeing `allowed=false`.
   private var hoverAllowedBreakdown: String {
     let hasContainer = container != nil
-    let paletteVisible =
-      (container?.commandPalette.isVisible ?? false)
-      || (container?.floatingURLBar.isVisible ?? false)
+    let paletteVisible = container?.floatingURLBar.isVisible ?? false
     let animatingWS = container?.isAnimatingWorkspaceSwitch ?? false
     let animatingSB = isAnimating
     let modalActive = NSApp.modalWindow != nil || view.window?.attachedSheet != nil

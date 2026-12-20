@@ -361,8 +361,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
   /// NSView through the standard appearance-inheritance chain.
   ///
   /// Setting `NSApp.appearance` alone is not enough: child panels
-  /// that host transient chrome (command palette, find bar, URL bar
-  /// dropdown) capture their `appearance` at creation and don't
+  /// that host transient chrome (floating URL bar, find bar) capture
+  /// their `appearance` at creation and don't
   /// re-read `NSApp.appearance` on later swaps. Pushing the value
   /// into every existing window kicks each panel's
   /// `effectiveAppearance` so the chrome inside also flips.
@@ -733,16 +733,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
       guard mods == .control || mods == [.control, .shift] else { return event }
       guard let pc = self.paneContainer else { return event }
       // Don't hijack ⌃⇥ while text input owns first responder
-      // (command palette field, URL bar, web form). NSTextField
+      // (floating bar field, web form). NSTextField
       // delegates key handling to an NSTextView field editor, both
       // of which inherit from NSText.
       if let responder = pc.view.window?.firstResponder, responder is NSText {
         return event
       }
-      // Also bail while the command palette or the floating URL bar is
-      // showing — its field editor may not have first responder yet,
-      // and switching pane out from under it leaves it stranded.
-      if pc.commandPalette.isVisible || pc.floatingURLBar.isVisible {
+      // Also bail while the floating bar is showing — its field editor
+      // may not have first responder yet, and switching pane out from
+      // under it leaves it stranded.
+      if pc.floatingURLBar.isVisible {
         return event
       }
       let shifted = mods.contains(.shift)

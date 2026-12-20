@@ -1,6 +1,6 @@
 import AppKit
 
-/// Dropdown list shown below the URL bar. Renders `SuggestionCellModel`
+/// The list under the floating URL bar's field. Renders `SuggestionCellModel`
 /// values; selection is reported as an index so the caller retains
 /// ownership of the original domain objects.
 @MainActor
@@ -9,18 +9,14 @@ public final class SuggestionListView: NSView {
   private let tableView = NSTableView()
   private var items: [SuggestionCellModel] = []
 
-  /// Primary-label font for this instance. The URL bar keeps the
-  /// compact default; the command palette injects a larger size so the
-  /// palette reads at Spotlight/ghostty scale without inflating every
-  /// pane's dropdown.
-  private let primaryFont: NSFont
-  /// Extra vertical padding added above and below each row's fitted
-  /// content. 0 keeps the content-tight rows of the URL dropdown; the
-  /// palette uses a positive value for roomier, centered rows.
-  private let rowVerticalPadding: CGFloat
+  /// Spotlight scale, to go with the bar's large field.
+  private let primaryFont: NSFont = .systemFont(ofSize: 14)
+  /// Added above and below each row's fitted content, for roomy,
+  /// centered rows.
+  private let rowVerticalPadding: CGFloat = 9
   /// Leading/trailing inset of the row content (icon, labels,
   /// accessory) from the row edges.
-  private let rowHorizontalPadding: CGFloat
+  private let rowHorizontalPadding: CGFloat = 16
 
   // Derived from the cell's Auto Layout fitting size so that rowHeight
   // equals (title intrinsic + 2pt gap + URL intrinsic) exactly. Using a
@@ -30,8 +26,7 @@ public final class SuggestionListView: NSView {
   // guarantees zero top/bottom padding regardless of font.
   //
   // Computed once per instance via lazy var — font metrics never change
-  // during an app run, and the size depends on the injected
-  // `primaryFont`, so a shared static would be wrong for the palette.
+  // during an app run.
   /// Two-line row: primary + 2pt gap + secondary.
   private lazy var twoLineRowHeight: CGFloat = {
     let cell = SuggestionCellView()
@@ -42,7 +37,7 @@ public final class SuggestionListView: NSView {
     // primary+secondary stack, so it doesn't affect fitting height.
     return ceil(cell.fittingSize.height)
   }()
-  /// Single-line row: primary only (action palette, no URL). Computed
+  /// Single-line row: primary only (a command, no URL). Computed
   /// directly from the primary label's font metrics because
   /// `fittingSize.height` on the full cell ignores `isHidden` — Auto
   /// Layout constraints stay active for hidden views, so the hidden
@@ -61,39 +56,7 @@ public final class SuggestionListView: NSView {
   /// etc.) to enact the selection.
   public var onSelectIndex: ((Int) -> Void)?
 
-  /// macOS 26 Liquid Glass surface used when the host opted into
-  /// `useGlass`. Hosts that already provide their own popover surface
-  /// leave this nil and fall back to a flat translucent fill.
-  private let glass: NSGlassEffectView?
-  private var cornerObserver: SurfaceCornerObserver?
-
-  public override func viewDidChangeEffectiveAppearance() {
-    super.viewDidChangeEffectiveAppearance()
-    // Sync any host child NSPanel with the app-level appearance —
-    // the suggestion list runs inside the URL bar dropdown panel,
-    // which doesn't follow `NSApp.appearance` automatically.
-    window?.appearance = NSApp.appearance
-  }
-
-  public init(
-    useGlass: Bool = false,
-    primaryFontSize: CGFloat = 12,
-    rowVerticalPadding: CGFloat = 0,
-    rowHorizontalPadding: CGFloat = 8
-  ) {
-    self.glass = useGlass ? NSGlassEffectView() : nil
-    self.primaryFont = .systemFont(ofSize: primaryFontSize)
-    self.rowVerticalPadding = rowVerticalPadding
-    self.rowHorizontalPadding = rowHorizontalPadding
-    super.init(frame: .zero)
-    setup()
-  }
-
   public override init(frame: NSRect) {
-    self.glass = nil
-    self.primaryFont = SuggestionCellView.primaryFont
-    self.rowVerticalPadding = 0
-    self.rowHorizontalPadding = 8
     super.init(frame: frame)
     setup()
   }
@@ -104,38 +67,10 @@ public final class SuggestionListView: NSView {
   }
 
   private func setup() {
-    // The "surface" hosts the scrollView. With Liquid Glass it is the
-    // glass's contentView (so blur + tint + corner clip live on the
-    // glass backing layer); without it, the surface is `self` and the
-    // dropdown renders as a flat translucent rounded rect.
-    let surface: NSView
-    if let glass {
-      glass.translatesAutoresizingMaskIntoConstraints = false
-      let content = NSView()
-      content.translatesAutoresizingMaskIntoConstraints = false
-      glass.contentView = content
-      // Match `SidebarOverlayView` and `PaneModel.containerView` so the
-      // dropdown reads as the same material tier as the rest of the
-      // window chrome (lessons.md "NSGlassEffectView の cornerRadius").
-      glass.layer?.cornerCurve = .continuous
-      glass.layer?.masksToBounds = true
-      cornerObserver = SurfaceCornerObserver(applyingTo: glass)
-      addSubview(glass)
-      NSLayoutConstraint.activate([
-        glass.topAnchor.constraint(equalTo: topAnchor),
-        glass.leadingAnchor.constraint(equalTo: leadingAnchor),
-        glass.trailingAnchor.constraint(equalTo: trailingAnchor),
-        glass.bottomAnchor.constraint(equalTo: bottomAnchor),
-      ])
-      surface = content
-    } else {
-      // Non-glass path: the host (command palette) already owns a
-      // preset-tracked glass surface around this view, so the list
-      // stays chrome-free — a fill or border here would draw a second
-      // box inside the card (the old 1px/4pt-radius frame read as a
-      // stray rectangle over the Liquid Glass surface).
-      surface = self
-    }
+    // The bar's glass card is the surface around this view, so the list
+    // stays chrome-free — a fill or border here would draw a second box
+    // inside the card.
+    let surface: NSView = self
 
     let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("suggestion"))
     column.resizingMask = .autoresizingMask
@@ -217,9 +152,8 @@ public final class SuggestionListView: NSView {
   }
 
   /// Cached content height set in `update(items:)`. Used by the direct
-  /// `frame.size.height` assignment for frame-based hosts (`PaneURLBar`,
-  /// `CommandPaletteView`). Also exposed via `intrinsicContentSize` in
-  /// case a future host uses Auto Layout to embed this view.
+  /// `frame.size.height` assignment for frame-based hosts, and exposed
+  /// via `intrinsicContentSize`, which `FloatingURLBar` reads.
   private var contentHeight: CGFloat = 0
 
   public override var intrinsicContentSize: NSSize {
@@ -257,8 +191,8 @@ public final class SuggestionListView: NSView {
     // background layer.
     contentHeight = CGFloat(visibleRows) * effectiveRowHeight + 12
     frame.size.height = contentHeight
-    // Notify Auto Layout hosts (CommandPaletteView) that our preferred
-    // height changed. Frame-based hosts (PaneURLBar) ignore this.
+    // Notify hosts reading `intrinsicContentSize` that our preferred
+    // height changed.
     invalidateIntrinsicContentSize()
     // Setting .frame directly doesn't propagate through Auto Layout to
     // our pinned scrollView. If the previous update filled 8 rows and
@@ -378,19 +312,14 @@ public final class SuggestionListView: NSView {
     }
   }
 
-  // MARK: - Hit-test passthrough block (Liquid Glass only)
+  // MARK: - Hit-test passthrough block
 
-  // `NSGlassEffectView` reports its transparent areas as non-hit
-  // (returns nil for points its own subviews don't cover), so without
-  // these overrides AppKit walks past the dropdown and lands on the
-  // workspace pane underneath — visible as the page's link cursor
-  // bleeding through onto the suggestion rows and clicks reaching the
-  // page DOM. Mirrors the same fix in `SidebarOverlayView`.
-  //
-  // Unconditional: harmless when `glass` is nil because the palette
-  // hosts this view in its own child panel, where clicks can't reach
-  // the underlying pane; these overrides just become a redundant
-  // second line of defence.
+  // `NSGlassEffectView`, the bar's card around this view, reports its
+  // transparent areas as non-hit (returns nil for points its own
+  // subviews don't cover), so without these overrides AppKit could walk
+  // past the list to whatever lies under it. The bar's own child panel
+  // already keeps clicks from the pane underneath; these are a second
+  // line of defence. Mirrors the same fix in `SidebarOverlayView`.
   public override func hitTest(_ point: NSPoint) -> NSView? {
     let local = convert(point, from: superview)
     guard !isHidden, window != nil, bounds.contains(local) else {
