@@ -505,11 +505,17 @@ private final class SuggestionCellView: NSView {
       label.stringValue = text
       return
     }
+    // An attributed value brings its own paragraph style, which wraps
+    // unless told otherwise; the label's `lineBreakMode` no longer
+    // applies.
+    let truncating = NSMutableParagraphStyle()
+    truncating.lineBreakMode = .byTruncatingTail
     let attributed = NSMutableAttributedString(
       string: text,
       attributes: [
         .font: font,
         .foregroundColor: color,
+        .paragraphStyle: truncating,
       ]
     )
     let bold = NSFont.boldSystemFont(ofSize: font.pointSize)
