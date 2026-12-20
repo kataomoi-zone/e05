@@ -28,7 +28,9 @@ final class FocusReportingWebView: WKWebView {
   /// to close or reload. Once WebKit has marked the process unresponsive,
   /// the menu gets the keystroke first. So it does while a navigation is
   /// stuck: a process WebKit counts as answering can still leave
-  /// keystrokes unanswered all the while.
+  /// keystrokes unanswered all the while. And so it does before any
+  /// process exists: a blank page is shown without one, and a keystroke
+  /// sent there never comes back.
   ///
   /// LIMITATION: WebKit marks the process only after something sent to it
   /// has gone unanswered for a few seconds, and a navigation counts as
@@ -36,7 +38,8 @@ final class FocusReportingWebView: WKWebView {
   /// are still lost.
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
     if window?.firstResponder === self,
-      BrowserPaneView.webProcessIsResponsive(self) == false || navigationIsStuck(),
+      BrowserPaneView.webProcessIsResponsive(self) == false || navigationIsStuck()
+        || BrowserPaneView.privateValue(of: self, "_webProcessIdentifier")?.int32Value == 0,
       NSApp.mainMenu?.performKeyEquivalent(with: event) == true
     {
       return true
