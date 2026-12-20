@@ -46,7 +46,7 @@ struct WorklaneRowHoverTests {
         onMoveColumnToWorkspace: { _, _, _ in },
         onMovePaneToColumn: { _, _, _ in },
         onCrossPrivateBoundaryAttempt: {},
-        onAddStartPaneToWorkspace: { _ in },
+        onNewPaneInWorkspace: { _ in },
         onAddBrowserPaneToWorkspace: { _ in },
         onAddTerminalPaneToWorkspace: { _ in },
         onAddFinderPaneToWorkspace: { _ in },

@@ -33,7 +33,7 @@ final class WorklaneWorkspaceCellView: NSTableCellView, WorklaneHoverableCell {
     return b
   }()
   private let addButton: HoverIconButton = {
-    let b = HoverIconButton.sidebarIcon("plus", description: "New start pane in this workspace")
+    let b = HoverIconButton.sidebarIcon("plus", description: "New pane in this workspace")
     b.setRevealed(false)
     return b
   }()
@@ -53,7 +53,7 @@ final class WorklaneWorkspaceCellView: NSTableCellView, WorklaneHoverableCell {
 
   private weak var node: WorklaneWorkspaceNode?
   private var onCloseHandler: (() -> Void)?
-  private var onAddStartHandler: (() -> Void)?
+  private var onNewPaneHandler: (() -> Void)?
   private var onAddBrowserHandler: (() -> Void)?
   private var onAddTerminalHandler: (() -> Void)?
   private var onAddFinderHandler: (() -> Void)?
@@ -175,8 +175,8 @@ final class WorklaneWorkspaceCellView: NSTableCellView, WorklaneHoverableCell {
     onCloseHandler = {
       [onClose = input.onWorkspaceClose] in onClose(workspaceIndex)
     }
-    onAddStartHandler = {
-      [onAdd = input.onAddStartPaneToWorkspace] in onAdd(workspaceId)
+    onNewPaneHandler = {
+      [onAdd = input.onNewPaneInWorkspace] in onAdd(workspaceId)
     }
     onAddBrowserHandler = {
       [onAdd = input.onAddBrowserPaneToWorkspace] in onAdd(workspaceId)
@@ -296,7 +296,7 @@ final class WorklaneWorkspaceCellView: NSTableCellView, WorklaneHoverableCell {
   }
 
   @objc private func addTapped(_: NSButton) {
-    onAddStartHandler?()
+    onNewPaneHandler?()
   }
 
   @objc private func addMoreTapped(_ sender: NSButton) {

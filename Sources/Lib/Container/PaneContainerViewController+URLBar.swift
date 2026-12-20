@@ -930,6 +930,17 @@ extension PaneContainerViewController {
     showFloatingURLBar(text: "")
   }
 
+  /// Open the ⌘T bar for the workspace `wsId`, switching to it first
+  /// when it is in the background so the column opens in sight.
+  func openNewColumnBar(inWorkspaceId wsId: ULID) {
+    guard let wsIdx = workspaces.firstIndex(where: { $0.id == wsId }) else { return }
+    if wsIdx == focusedWorkspaceIndex {
+      openNewColumnBar()
+    } else {
+      switchWorkspace(to: wsIdx) { [weak self] in self?.openNewColumnBar() }
+    }
+  }
+
   private func showFloatingURLBar(text: String) {
     guard let window = view.window else { return }
     commandPalette.dismiss()

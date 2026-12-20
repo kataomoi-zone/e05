@@ -316,9 +316,8 @@ final class SidebarViewController: NSViewController {
         onCrossPrivateBoundaryAttempt: { [weak container] in
           container?.showCrossPrivateBoundaryToast()
         },
-        onAddStartPaneToWorkspace: { [weak container] wsId in
-          container?.addColumnAndToast(
-            .start, toWorkspaceId: wsId, toastLabel: "New Start Pane")
+        onNewPaneInWorkspace: { [weak container] wsId in
+          container?.openNewColumnBar(inWorkspaceId: wsId)
         },
         onAddBrowserPaneToWorkspace: { [weak container] wsId in
           container?.addColumnAndToast(
