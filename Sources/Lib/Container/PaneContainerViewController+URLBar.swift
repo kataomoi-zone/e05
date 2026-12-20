@@ -1080,14 +1080,16 @@ extension PaneContainerViewController {
     historySuggestionPool.prepare()
   }
 
-  /// Toggle the global URL bar visibility. The toggle action flips
-  /// this for every pane in lockstep so the user gets the same
-  /// chrome treatment across the whole window, regardless of which
-  /// pane currently has focus.
-  public func toggleURLBarVisibility() {
-    urlBarVisible.toggle()
+  /// Apply the URL bar visibility the preferences now name, to every
+  /// pane in lockstep so the user gets the same chrome treatment across
+  /// the whole window, regardless of which pane currently has focus.
+  public func applyURLBarVisibilityPreference() {
+    let visibility = URLBarVisibilityPreset.resolve(
+      PreferencesStore.shared.preferences.urlBarVisibility)
+    guard visibility != urlBarVisibility else { return }
+    urlBarVisibility = visibility
     // Stop the hover scheduler before applying the new state so a
-    // collapse that was about to fire from a pre-toggle peek can't
+    // collapse that was about to fire from an earlier peek can't
     // race with the just-applied `.pinned` writes. Without this, a
     // 300ms hover-out queued just before the user pinned everything
     // would land afterwards as a stale `setURLBarPeek(false)` —

@@ -236,22 +236,12 @@ extension PaneContainerViewController {
         title: "Center Column",
         handler: { [weak self] in self?.scrollFocusedColumn(.center) }
       ),
-      Action(
-        id: "toggle_url_bar",
-        title: "Toggle URL Bar",
-        keyEquivalent: "l",
-        modifierMask: [.command, .shift],
-        handler: { [weak self] in
-          self?.toggleURLBarVisibility()
-          // Read post-state and surface the verb-phrase that
-          // *produced* it: the URL bar being visible after the
-          // toggle means the user just performed "Show URL Bar".
-          // The menu title (`validate` further down) shows the
-          // *next* action instead, which is why the strings flip
-          // between toast and menu.
-          self?.showToast(self?.urlBarVisible == true ? "Show URL Bar" : "Hide URL Bar")
-        }
-      ),
+      urlBarVisibilityAction(
+        .always, id: "url_bar_always", title: "Always Show URL Bar"),
+      urlBarVisibilityAction(
+        .autoHide, id: "url_bar_auto_hide", title: "Auto-Hide URL Bar"),
+      urlBarVisibilityAction(
+        .off, id: "url_bar_off", title: "Turn Off URL Bar"),
       Action(
         id: "focus_url_bar",
         title: "Focus URL Bar",
@@ -974,6 +964,19 @@ extension PaneContainerViewController {
     Action(
       id: id, title: title,
       handler: { [weak self] in self?.setFocusedColumnWidth(fraction) })
+  }
+
+  /// Choose when panes show their URL bar. Written to the preferences,
+  /// whose listener applies it, so the Settings picker follows.
+  private func urlBarVisibilityAction(
+    _ visibility: URLBarVisibilityPreset, id: String, title: String
+  ) -> Action {
+    Action(
+      id: id, title: title,
+      handler: { [weak self] in
+        PreferencesStore.shared.update { $0.urlBarVisibility = visibility.rawValue }
+        self?.showToast("URL Bar: \(visibility.displayName)")
+      })
   }
 
   private func layoutAction(_ id: String, _ layout: ColumnLayout) -> Action {

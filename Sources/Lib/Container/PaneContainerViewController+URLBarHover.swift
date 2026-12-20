@@ -55,12 +55,11 @@ extension PaneContainerViewController {
     urlBarHoverOutTimer = nil
   }
 
-  /// Stop the entire scheduler. Called when the global toggle flips
-  /// on (every pane is now pinned, hover paths have nothing to
-  /// add) so a leftover collapse fire from before the toggle can't
-  /// racewith the just-applied `.pinned` state. The next hover
-  /// event after the toggle re-arms the appropriate timer from a
-  /// clean slate.
+  /// Stop the entire scheduler. Called when the URL bar visibility
+  /// changes (pinned, every pane has nothing to add by hover; off,
+  /// hover reveals nothing) so a leftover collapse fire from before
+  /// the change can't race with the just-applied state. The next
+  /// hover event re-arms the appropriate timer from a clean slate.
   func cancelAllURLBarHoverScheduling() {
     urlBarHoverInGeneration &+= 1
     urlBarHoverInTimer?.invalidate()
@@ -72,11 +71,10 @@ extension PaneContainerViewController {
 
   /// Defer a peek-open by `urlBarHoverInDelay` and arm a generation
   /// stamp so a competing exit between scheduling and firing
-  /// invalidates this fire. The global toggle short-circuits the
-  /// scheduler entirely — when the bar is already pinned the hover
-  /// path has nothing to add.
+  /// invalidates this fire. Only an auto-hiding bar peeks: a pinned
+  /// one has nothing to add, and one turned off stays hidden.
   func scheduleURLBarHoverIn(pane: PaneModel) {
-    guard !urlBarVisible else { return }
+    guard urlBarVisibility == .autoHide else { return }
     // Schedule-time focus guard: a hit zone whose pane has lost
     // focus has no business opening a peek. The fire-time guard
     // below catches the race where focus changes during the 50ms

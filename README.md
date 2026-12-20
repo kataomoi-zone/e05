@@ -72,7 +72,8 @@ The bindings below are the **defaults** — remap, clear, or reset any of them i
 | | (divider) | Right-click a divider between panes for the same layouts as heights, from the pane above it; double-click evens out the column (also `pane_layout_1_1` / `pane_layout_1_1_1` / `pane_layout_1_2` / `pane_layout_2_1`, from the focused pane) |
 | | `⌥⌃ F` | Toggle column fold |
 | | `⌥⌃ M` | Pane map — every workspace zoomed out at once (see below) |
-| Browser | `⌘ L` / `⌘⇧ L` | Focus URL bar / toggle URL bar visibility |
+| Browser | `⌘ L` | Type an address in the floating URL bar |
+| | (palette) | Always Show / Auto-Hide / Turn Off URL Bar (also Settings → Appearance) |
 | | `⌘ R` / `⌘⇧ R` | Reload / hard reload (bypass cache) |
 | | `⌘ .` | Stop loading |
 | | `⌘ [` / `⌘ ]` | Back / forward |

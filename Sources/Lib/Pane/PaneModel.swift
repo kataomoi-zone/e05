@@ -465,7 +465,7 @@ public final class PaneModel {
     // The URL bar is a floating overlay driven by `alphaValue` over
     // the pane's top edge. `cv`'s top constraint has a mutable inset
     // that opens to `PaneURLBar.barHeight` only while the bar is
-    // pinned by the global toggle; peek and hidden keep the inset at
+    // pinned window-wide; peek and hidden keep the inset at
     // zero so the bar floats over the content without shifting it.
     // Click pass-through is alpha-gated in `PaneURLBar.hitTest` so
     // an invisible bar leaves the page beneath fully interactive.
@@ -535,9 +535,9 @@ public final class PaneModel {
     urlBar.setDisplayURL(isBlankBrowser ? "" : address.displayString)
   }
 
-  // MARK: - URL Bar Toggle
+  // MARK: - URL Bar Visibility
 
-  /// Apply the window-global URL bar toggle to this pane: `true`
+  /// Apply the window's URL bar visibility to this pane: `true`
   /// pins the bar open, `false` collapses it. Any active `.peek`
   /// reveal is overwritten — when the user pins everything, the
   /// transient peek session ends.
@@ -549,7 +549,7 @@ public final class PaneModel {
   }
 
   /// Activate or release a peek reveal — the temporary on-pane URL
-  /// bar driven by a hover while the global toggle is off.
+  /// bar driven by a hover while the bar auto-hides.
   ///
   /// `setURLBarPeek(true)` only opens the peek when the bar isn't
   /// already pinned globally; pinning wins, so peek is a no-op

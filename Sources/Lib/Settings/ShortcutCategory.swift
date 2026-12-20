@@ -118,7 +118,9 @@ public enum ShortcutCategory: String, CaseIterable, Identifiable, Sendable {
       .findURL,
       [
         "focus_url_bar",
-        "toggle_url_bar",
+        "url_bar_always",
+        "url_bar_auto_hide",
+        "url_bar_off",
         "pane_find",
         "pane_find_next",
         "pane_find_prev",

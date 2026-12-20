@@ -241,11 +241,14 @@ public final class PaneContainerViewController: NSViewController {
   var recentlyClosedWorkspaces: [ClosedWorkspace] = []
   static let maxRecentlyClosedWorkspaces = 10
 
-  /// Window-global URL bar toggle. The menu / palette action flips
-  /// this for every pane simultaneously; per-pane `.peek` reveals
-  /// driven by a hover stay independent of this flag and self-collapse
+  /// When panes show their URL bar, the same for every pane in the
+  /// window. Set through ``applyURLBarVisibilityPreference()``; per-pane `.peek`
+  /// reveals driven by a hover stay independent of it and self-collapse
   /// when the cursor leaves.
-  var urlBarVisible = false
+  var urlBarVisibility: URLBarVisibilityPreset = .autoHide
+
+  /// Whether every pane's bar is pinned open.
+  var urlBarVisible: Bool { urlBarVisibility == .always }
 
   /// Monotonic counters that pair each scheduled URL bar hover-in /
   /// hover-out with its eventual fire. Split into separate in / out
@@ -352,6 +355,9 @@ public final class PaneContainerViewController: NSViewController {
 
   public override func viewDidLoad() {
     super.viewDidLoad()
+    // Before the seed pane, which takes its bar's visibility from it.
+    urlBarVisibility = URLBarVisibilityPreset.resolve(
+      PreferencesStore.shared.preferences.urlBarVisibility)
     installInitialWorkspaceVC()
     installScrollEventMonitor()
     installKeyEventMonitor()

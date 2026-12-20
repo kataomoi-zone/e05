@@ -184,6 +184,11 @@ public struct E05Preferences: Codable, Equatable, Sendable {
   /// ``searchSuggestions`` with its default applied.
   public var suggestsSearches: Bool { searchSuggestions ?? true }
 
+  /// When panes show their URL bar: a ``URLBarVisibilityPreset`` raw
+  /// value. `nil` until the first session restore carries the older
+  /// show / hide toggle over (``URLBarVisibilityPreset/carriedOver(_:sessionPinned:)``).
+  public var urlBarVisibility: String?
+
   public init(
     homeURL: String? = nil,
     searchTemplate: String = "https://duckduckgo.com/?q={query}",
@@ -210,7 +215,8 @@ public struct E05Preferences: Codable, Equatable, Sendable {
     focusPaneUnderCursor: Bool? = nil,
     restoreTerminalScrollback: Bool? = nil,
     claudeResumeCommand: String? = nil,
-    searchSuggestions: Bool? = nil
+    searchSuggestions: Bool? = nil,
+    urlBarVisibility: String? = nil
   ) {
     self.homeURL = homeURL
     self.searchTemplate = searchTemplate
@@ -238,6 +244,7 @@ public struct E05Preferences: Codable, Equatable, Sendable {
     self.restoreTerminalScrollback = restoreTerminalScrollback
     self.claudeResumeCommand = claudeResumeCommand
     self.searchSuggestions = searchSuggestions
+    self.urlBarVisibility = urlBarVisibility
   }
 
   /// Factory used when the on-disk file is missing or quarantined.

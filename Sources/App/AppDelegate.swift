@@ -65,6 +65,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
   /// so the Appearance picker takes effect without a relaunch.
   private var paneGapListenerToken: UUID?
 
+  /// `PreferencesStore` subscription that shows or hides every pane's
+  /// URL bar when ``URLBarVisibilityPreset`` changes. The container
+  /// skips a write that leaves the visibility as it is.
+  private var urlBarVisibilityListenerToken: UUID?
+
   /// Snapshot of the gap identifier used to gate the layout walk.
   /// The listener fans out for every preferences write; comparing
   /// against the last applied value skips the walk when an unrelated
@@ -215,6 +220,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
       if next == self.lastPaneGap { return }
       self.lastPaneGap = next
       self.paneContainer?.applyPaneGap()
+    }
+
+    urlBarVisibilityListenerToken = PreferencesStore.shared.addListener { [weak self] _ in
+      self?.paneContainer?.applyURLBarVisibilityPreference()
     }
 
     lastAccentPalette = PreferencesStore.shared.preferences.accentPalette

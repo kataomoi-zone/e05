@@ -251,8 +251,15 @@ extension PaneContainerViewController {
   func restoreSession(_ session: SessionState) {
     // Set first so that `setupPaneCallbacks`, run per-pane inside the
     // restore loop below, can push the right visibility state onto
-    // each newly created URL bar.
-    urlBarVisible = session.urlBarVisible
+    // each newly created URL bar. Applied, not only set: with no
+    // workspaces saved, the seed pane is the one that stays.
+    if let carried = URLBarVisibilityPreset.carriedOver(
+      PreferencesStore.shared.preferences.urlBarVisibility,
+      sessionPinned: session.urlBarVisible)
+    {
+      PreferencesStore.shared.update { $0.urlBarVisibility = carried }
+    }
+    applyURLBarVisibilityPreference()
     guard !session.workspaces.isEmpty else { return }
 
     // Tear down the seed VC installed by `viewDidLoad` — we'll replace

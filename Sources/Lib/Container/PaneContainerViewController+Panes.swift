@@ -857,7 +857,7 @@ extension PaneContainerViewController {
       self.toggleFold()
     }
 
-    // Sync URL bar visibility with the window-global toggle so a
+    // Sync URL bar visibility with the window's so a
     // pane appended to a workspace that already has the bar pinned
     // doesn't open with a stale `.hidden` state.
     pane.setURLBarVisible(urlBarVisible)
@@ -995,7 +995,7 @@ extension PaneContainerViewController {
       let paneIdx = columns[colIdx].panes.firstIndex(where: { $0.id == pane.id })
     else { return }
     let column = columns[colIdx]
-    // The new pane joins the window's global toggle; any peek reveal
+    // The new pane joins the window's URL bar visibility; any peek reveal
     // active on the outgoing pane belongs to the dismissed bar's
     // lifecycle and shouldn't carry over.
     newPane.setURLBarVisible(urlBarVisible)

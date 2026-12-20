@@ -12,6 +12,7 @@ struct AppearanceSettingsView: View {
   @State private var paneBorderWidthPreset: PaneBorderWidthPreset
   @State private var paneGapPreset: PaneGapPreset
   @State private var cornerPreset: CornerRadiusPreset
+  @State private var urlBarVisibility: URLBarVisibilityPreset
   @State private var listenerToken: UUID?
 
   init() {
@@ -24,6 +25,8 @@ struct AppearanceSettingsView: View {
     _paneGapPreset = State(initialValue: PaneGapPreset.resolve(prefs.paneGap))
     _cornerPreset = State(
       initialValue: CornerRadiusPreset.resolve(prefs.surfaceCornerRadius))
+    _urlBarVisibility = State(
+      initialValue: URLBarVisibilityPreset.resolve(prefs.urlBarVisibility))
   }
 
   var body: some View {
@@ -33,6 +36,7 @@ struct AppearanceSettingsView: View {
       paneBorderSection
       paneGapSection
       surfaceCornersSection
+      urlBarSection
     }
     .formStyle(.grouped)
     .scrollContentBackground(.hidden)
@@ -193,6 +197,31 @@ struct AppearanceSettingsView: View {
   /// Pull external mutations (Import / Reset / future tabs) into the
   /// view-local copies. Same pattern as `GeneralSettingsView` so
   /// changes from outside Appearance still rebind the pickers.
+  // MARK: - URL Bar
+
+  private var urlBarSection: some View {
+    Section {
+      Picker("URL bar", selection: $urlBarVisibility) {
+        ForEach(URLBarVisibilityPreset.allCases) { preset in
+          Text(preset.displayName).tag(preset)
+        }
+      }
+      .pickerStyle(.segmented)
+      .labelsHidden()
+      .onChange(of: urlBarVisibility) { _, preset in
+        PreferencesStore.shared.update { $0.urlBarVisibility = preset.rawValue }
+      }
+    } header: {
+      Text("URL Bar")
+    } footer: {
+      Text(
+        "When each pane shows its address. Auto-hide reveals it while the pointer rests on the focused pane's top edge; Off never shows it. ⌘L types an address either way."
+      )
+      .font(.caption)
+      .foregroundStyle(.secondary)
+    }
+  }
+
   private func subscribeToStore() {
     if listenerToken != nil { return }
     listenerToken = PreferencesStore.shared.addListener { new in
@@ -202,6 +231,7 @@ struct AppearanceSettingsView: View {
         new.paneBorderWidth)
       paneGapPreset = PaneGapPreset.resolve(new.paneGap)
       cornerPreset = CornerRadiusPreset.resolve(new.surfaceCornerRadius)
+      urlBarVisibility = URLBarVisibilityPreset.resolve(new.urlBarVisibility)
     }
   }
 

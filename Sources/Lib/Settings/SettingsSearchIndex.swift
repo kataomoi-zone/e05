@@ -173,6 +173,9 @@ enum SettingsSearchIndex {
     SettingsSearchEntry(
       id: "appearance.corners", title: "Surface Corners", tab: .appearance,
       keywords: ["corner", "radius", "rounded", "sharp"]),
+    SettingsSearchEntry(
+      id: "appearance.url-bar", title: "URL Bar", tab: .appearance,
+      keywords: ["url bar", "address bar", "auto-hide", "hide", "show", "toolbar"]),
   ]
 
   /// Built from ``ShortcutCategory/allCases`` so the catalogue stays
