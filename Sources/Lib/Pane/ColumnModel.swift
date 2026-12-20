@@ -121,6 +121,10 @@ public final class ColumnModel {
   /// Whether the column is folded (collapsed to a narrow strip showing
   /// only its title). ``widthFraction`` keeps the share it unfolds to.
   public var isFolded: Bool = false
+  /// Counts the folds and unfolds, so an unfold that ends after the column
+  /// was folded again leaves its panes hidden. Not ``widthSlide``: a width
+  /// slide begun while the column unfolds does not show the panes itself.
+  var foldTurns = 0
   /// The width the column gets, not the one it asks for: a constant below
   /// the floor is lifted to it by Auto Layout (fold turns the floor off
   /// for its strip).

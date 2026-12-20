@@ -1140,8 +1140,6 @@ extension PaneContainerViewController {
 
   static let foldedColumnWidth: CGFloat = 30
 
-  /// Toggle fold state of the focused column. Folded columns collapse to a narrow strip
-  /// with vertical title text (Watchtower-style).
   /// The folded strip's text: the focused pane's title — its address
   /// until the page reports one (e.g. a blank browser pane) — and the
   /// pane count when there is more than one.
@@ -1154,80 +1152,81 @@ extension PaneContainerViewController {
       column.panes.count > 1 ? "\(base) (\(column.panes.count))" : base
   }
 
+  /// Toggle fold state of the focused column. Folded columns collapse to a
+  /// narrow strip with vertical title text (Watchtower-style). The width
+  /// slides there and back as the strip, the panes hidden throughout: they
+  /// need more width than the strip, and come back once the column has it.
   public func toggleFold() {
     guard let column = columns[safe: focusedColumnIndex],
       let constraint = column.widthConstraint
     else { return }
+    // A pinned column's width is the strip's leading inset, which does not
+    // animate (see `slideColumnWidths`).
+    let animated = view.window != nil && !column.isPinned
+    // From where it is on screen: a column still sliding turns back
+    // midway, and a share below the floor shows at the floor.
+    let start =
+      (column.isAnimatingWidth ? column.containerView.layer?.presentation()?.bounds.width : nil)
+      ?? column.containerView.frame.width
+    column.foldTurns += 1
+    column.widthSlide += 1
+    let turn = column.foldTurns
+    let slide = column.widthSlide
+    let originX = scrollView.contentView.bounds.origin.x
 
+    // Off the floor and promoted to `.required` while the width moves, so
+    // the width can pass below the floor to the strip; the unfold puts
+    // both back once its panes show.
+    column.minimumWidthConstraint?.isActive = false
+    constraint.priority = .required
     if column.isFolded {
-      // Unfold: restore the previous width. Drop `widthConstraint`
-      // back to its live priority so `minimumWidthConstraint`
-      // (required) preempts it under user resize / cycle width.
-      column.widthConstraint?.priority = NSLayoutConstraint.Priority(rawValue: 999)
-      column.minimumWidthConstraint?.isActive = true
       column.isFolded = false
       setWidthFraction(column.widthFraction, of: column)
-      column.foldedLabelView.isHidden = true
-      for sub in column.containerView.arrangedSubviews {
-        sub.isHidden = false
+      // The width the floor will lift it to once the panes show.
+      if let floor = column.minimumWidthConstraint?.constant, constraint.constant < floor {
+        constraint.constant = floor
       }
-      // Force a layout pass before resyncing terminal surfaces so
-      // bounds reflect the restored column width; then push the
-      // live size into ghostty. The `syncMetrics` inside
-      // `setFrameSize` may not re-fire if the pane's own bounds
-      // happen to match its pre-fold value, and `syncMetrics` was
-      // suppressed by the hidden-ancestor guard throughout the
-      // fold, so an explicit resync is the safest way to redraw
-      // the preserved scrollback at full width.
-      view.layoutSubtreeIfNeeded()
-      for pane in column.panes {
-        pane.terminalView?.resyncSurfaceSize()
-      }
-      // Fold didn't fire resignFirstResponder on any hidden pane, so
-      // every terminal surface in the column still carries whatever
-      // ghostty_surface_set_focus value it had at fold time. Clear
-      // them all first, then hand first responder back to the
-      // focused pane so `becomeFirstResponder` re-arms focus on
-      // exactly one surface. Without this step a split column
-      // reappears with the focused pane's caret drawn as a hollow
-      // box (no responder) while the non-focused pane blinks (stale
-      // ghostty focus), and keyboard input goes nowhere.
-      for pane in column.panes {
-        pane.terminalView?.clearSurfaceFocus()
-      }
-      if let pane = column.focusedPane {
-        pane.containerView.window?.makeFirstResponder(pane.preferredFirstResponder)
-      }
-      // Bring the newly expanded column into view. A folded column
-      // occupies only `foldedColumnWidth` (30pt), so the rest of the
-      // workspace is shifted to fill the horizontal space; unfolding
-      // can push the column partially or entirely off-screen, which
-      // defeats the purpose of expanding it. Mirror the
-      // scroll-to-focus behaviour that `setFocus` applies on every
-      // other focus hop (keybind / palette / sidebar click) so
-      // unfold lands the column at the same visible position a
-      // direct focus would.
-      scrollToColumn(at: focusedColumnIndex)
     } else {
-      // Fold: shrink the column (its share stays for the unfold), hide
-      // panes + vertical handles. Promote `widthConstraint` to
-      // `.required` so the fold target overrides the pane subtree's
-      // intrinsic floor (URL bar buttons etc. ship at required
-      // compression resistance). The matching demotion is in the
-      // unfold branch above; without this priority swap fold cannot
-      // actually shrink the column down to the strip width.
-      column.minimumWidthConstraint?.isActive = false
-      column.widthConstraint?.priority = .required
+      // The share stays for the unfold.
       constraint.constant = Self.foldedColumnWidth
       column.isFolded = true
       refreshFoldedLabel(column)
       column.foldedLabelView.isHidden = false
-      // Hide all arranged subviews (pane containers + vertical resize handles)
+      // Pane containers and the resize handles between them.
       for sub in column.containerView.arrangedSubviews {
         sub.isHidden = true
       }
     }
     view.layoutSubtreeIfNeeded()
+
+    if animated {
+      // Read at the end width; see `insertColumn`. A strip that shrank
+      // there had its scroll clamped to fit, and slides to it with the width.
+      let endX = scrollView.contentView.bounds.origin.x
+      let scrollTarget =
+        column.isFolded
+        ? (endX == originX ? nil : endX - hoverPeekScrollCompensation)
+        : computeScrollTargetX(for: column, mode: .frameIn)
+      let end = constraint.constant
+      constraint.constant = start
+      column.isAnimatingWidth = true
+      view.layoutSubtreeIfNeeded()
+      scrollView.contentView.setBoundsOrigin(NSPoint(x: originX, y: 0))
+      let unfolding = !column.isFolded
+      let land: @MainActor @Sendable () -> Void = { [weak self, column] in
+        if column.widthSlide == slide { column.isAnimatingWidth = false }
+        if unfolding, column.foldTurns == turn { self?.showUnfoldedPanes(of: column) }
+      }
+      animatePaneLayoutChange(completion: land) {
+        constraint.animator().constant = end
+      }
+      if let scrollTarget { animateScroll(toX: scrollTarget) }
+    } else if !column.isFolded {
+      showUnfoldedPanes(of: column)
+      // A folded column takes only the strip, so the rest of the workspace
+      // moved up into its width; unfolding can push it off screen.
+      scrollToColumn(at: focusedColumnIndex)
+    }
     // Re-apply focus indicators so folded label gets the border (or removes it)
     if let pane = column.focusedPane {
       applyFocusBorder(pane)
@@ -1246,6 +1245,41 @@ extension PaneContainerViewController {
     }
     sidebarVC?.refreshWorklaneColumnIndicators(
       columnId: column.id, singlePaneId: column.panes.first?.id)
+  }
+
+  /// Show an unfolded column's panes at the width it has come back to,
+  /// with the floor back under that width.
+  private func showUnfoldedPanes(of column: ColumnModel) {
+    column.foldedLabelView.isHidden = true
+    column.widthConstraint?.priority = NSLayoutConstraint.Priority(rawValue: 999)
+    column.minimumWidthConstraint?.isActive = true
+    // The window may have changed width while the column unfolded.
+    if !column.isAnimatingWidth { setWidthFraction(column.widthFraction, of: column) }
+    for sub in column.containerView.arrangedSubviews {
+      sub.isHidden = false
+    }
+    // `syncMetrics` was suppressed by the hidden-ancestor guard
+    // throughout the fold, and the pane's bounds may match their pre-fold
+    // value so `setFrameSize` does not fire it again: push the size into
+    // ghostty so the scrollback redraws at full width.
+    view.layoutSubtreeIfNeeded()
+    for pane in column.panes {
+      pane.terminalView?.resyncSurfaceSize()
+    }
+    // Fold didn't fire resignFirstResponder on any hidden pane, so every
+    // terminal surface in the column still carries the
+    // ghostty_surface_set_focus value it had at fold time. Clear them all,
+    // then hand first responder back to the focused pane so
+    // `becomeFirstResponder` re-arms focus on exactly one surface. Without
+    // this a split column reappears with the focused pane's caret drawn as
+    // a hollow box while the other pane blinks, and keys go nowhere.
+    for pane in column.panes {
+      pane.terminalView?.clearSurfaceFocus()
+    }
+    // Focus may have moved on while the column unfolded.
+    if columns[safe: focusedColumnIndex] === column, let pane = column.focusedPane {
+      pane.containerView.window?.makeFirstResponder(pane.preferredFirstResponder)
+    }
   }
 
   /// Restore a column to a folded state from a persisted session: the
