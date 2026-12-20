@@ -24,8 +24,8 @@ public enum URLBarInlineCompletion {
 
     guard let comps = URLComponents(string: candidateURL),
       // An `e05://` address parses with the pane's name as its host, so
-      // without this a row for the start pane would complete a typed
-      // "st" to "start" and point the field at a pane the user never
+      // without this a row for the terminal pane would complete a typed
+      // "te" to "terminal" and point the field at a pane the user never
       // asked for. Completion is for hosts the user is part-way through
       // typing; the internal scheme is never that.
       comps.scheme?.lowercased() != PaneAddress.internalScheme,

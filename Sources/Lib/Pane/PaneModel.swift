@@ -14,8 +14,6 @@ public enum PaneContent {
   /// so the enum exhaustiveness check works as the implicit checklist
   /// for special-pane introductions.
   case finder(FinderPaneView)
-  /// Native start page (`e05://start`) shown for a new pane.
-  case start(StartPaneView)
   /// Native list page for one of the browser's stores
   /// (`e05://history`, `e05://bookmarks`, `e05://downloads`).
   case list(ListPaneView)
@@ -210,7 +208,6 @@ public final class PaneModel {
     case .terminal(let tv): return tv
     case .browser(let bv): return bv
     case .finder(let fv): return fv
-    case .start(let sv): return sv
     case .list(let lv): return lv
     }
   }
@@ -239,12 +236,6 @@ public final class PaneModel {
     return nil
   }
 
-  /// Convenience: returns StartPaneView if this is a start pane.
-  public var startView: StartPaneView? {
-    if case .start(let sv) = content { return sv }
-    return nil
-  }
-
   /// Convenience: returns ListPaneView if this is a list page.
   public var listView: ListPaneView? {
     if case .list(let lv) = content { return lv }
@@ -262,8 +253,8 @@ public final class PaneModel {
     case .browser(let v): return v
     case .terminal(let v): return v
     case .finder(let v): return v
-    // The start page and the list pages have no find-in-page surface.
-    case .start, .list: return nil
+    // The list pages have no find-in-page surface.
+    case .list: return nil
     }
   }
 
@@ -278,7 +269,6 @@ public final class PaneModel {
     case .terminal(let tv): return tv
     case .browser(let bv): return bv.firstResponderTarget
     case .finder(let fv): return fv.keyboardFocusTarget
-    case .start(let sv): return sv
     case .list(let lv): return lv.keyboardFocusTarget
     }
   }
@@ -360,10 +350,6 @@ public final class PaneModel {
       }
       let fv = FinderPaneView(initialURL: initialURL)
       self.content = .finder(fv)
-    case .start:
-      let sv = StartPaneView()
-      sv.translatesAutoresizingMaskIntoConstraints = false
-      self.content = .start(sv)
     case .list(let page):
       let lv = ListPaneView(page: page)
       lv.translatesAutoresizingMaskIntoConstraints = false

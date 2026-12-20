@@ -141,19 +141,19 @@ extension PaneContainerViewController {
   /// gate for the Duplicate Pane command so it greys out on a pane that
   /// can't be duplicated rather than no-opping silently. Mirrors the kinds
   /// `openDuplicatedBrowser` / `makeDuplicatePane` handle: a browser needs
-  /// a duplicable URL; terminal, finder and start always copy.
+  /// a duplicable URL; terminal and finder always copy.
   var canDuplicateFocusedPane: Bool {
     guard let source = focusedPane else { return false }
     if let bv = source.browserView { return bv.currentURLForDuplication != nil }
     if source.terminalView != nil { return true }
-    return source.address.kind == .finder || source.address.kind == .start
+    return source.address.kind == .finder
   }
 
   /// Duplicate the focused pane into a new column to its right. A browser
   /// carries its full back/forward history via the `openDuplicatedBrowser`
-  /// adoption path; a terminal copies its cwd, a finder its path, and a
-  /// start page opens another launcher (`makeDuplicatePane`, the same copy
-  /// Split Vertical's `Duplicate` kind makes). No-op when nothing is
+  /// adoption path; a terminal copies its cwd and a finder its path
+  /// (`makeDuplicatePane`, the same copy Split Vertical's `Duplicate`
+  /// kind makes). No-op when nothing is
   /// focused or the focused kind can't be duplicated.
   func duplicateFocusedPane() {
     guard let source = focusedPane else { return }
@@ -756,30 +756,6 @@ extension PaneContainerViewController {
       // "Finder" until the user clicks anything.
       let initialTitle = fv.currentURL.lastPathComponent
       handleTitleChange(pane: pane, title: initialTitle.isEmpty ? "Finder" : initialTitle)
-    } else if let sv = pane.startView {
-      // Start page: the quick-action buttons replace this pane in place
-      // with a terminal / finder (typing a URL switches it to a
-      // browser). Go through `replacePane` directly rather than the
-      // URL-bar string path so the new pane honors the configured
-      // new-pane defaults — the terminal cwd and the finder root /
-      // inherit, neither of which a bare `e05://` address can carry.
-      // Nav / reload buttons stay disabled like other non-browser panes.
-      sv.onOpenTerminal = { [weak self, weak pane] in
-        guard let self, let pane else { return }
-        self.replacePane(
-          pane,
-          with: self.makePane(address: .terminal, dependencies: self.newTerminalPaneDependencies))
-      }
-      sv.onOpenFinder = { [weak self, weak pane] in
-        guard let self, let pane else { return }
-        self.replacePane(pane, with: self.makePane(address: self.newFinderPaneAddress()))
-      }
-      sv.onFocusChanged = { [weak self, weak pane] in
-        guard let self, let pane else { return }
-        self.handleFocusChange(from: pane)
-      }
-      pane.urlBar.setNavigationEnabled(back: false, forward: false)
-      pane.urlBar.setReloadEnabled(false)
     } else if let lv = pane.listView {
       wireListPage(lv, of: pane)
       pane.urlBar.setNavigationEnabled(back: false, forward: false)
@@ -1026,12 +1002,12 @@ extension PaneContainerViewController {
     setupPaneCallbacks(pane: newPane)
     column.panes[paneIdx] = newPane
     // Announce the swap to extensions: the outgoing pane leaves the tab
-    // graph and the incoming one joins it. A start page → browser
+    // graph and the incoming one joins it. A terminal → browser
     // navigation lands here, so without the open the new browser tab is
     // never `didOpenTab`'d — which a normal window papers over via the
     // active-tab re-query but a private window does not, leaving granted
     // extensions blind to the private tab. `notifyTabClosed` is a no-op
-    // when the outgoing pane never was a browser tab (e.g. start page).
+    // when the outgoing pane never was a browser tab (e.g. a terminal).
     pane.browserView?.closeAllPopups()
     ExtensionController.shared.notifyTabClosed(pane)
     ExtensionController.shared.notifyTabOpened(newPane)
@@ -1046,8 +1022,6 @@ extension PaneContainerViewController {
   /// unsupported duplicate source falls back to a fresh terminal.
   private func makeSplitPane(from source: PaneModel?) -> PaneModel {
     switch SplitPaneKindPreset.resolve(PreferencesStore.shared.preferences.splitPaneKind) {
-    case .start:
-      return makePane(address: .start)
     case .terminal:
       return makePane(address: .terminal, dependencies: newTerminalPaneDependencies)
     case .browser:
@@ -1065,7 +1039,7 @@ extension PaneContainerViewController {
   /// `makeDuplicatePane` so the per-kind decision is unit-testable without
   /// constructing real panes: a browser carries its URL + back/forward
   /// state (and needs a duplicable URL), a terminal its live cwd, a finder
-  /// its current path, a start page another stateless launcher.
+  /// its current path.
   static func duplicatePlan(
     for source: PaneModel?
   ) -> (address: PaneAddress, dependencies: PaneDependencies)? {
@@ -1085,7 +1059,6 @@ extension PaneContainerViewController {
       return (.terminal, deps)
     }
     if source.address.kind == .finder { return (source.address, .init()) }
-    if source.address.kind == .start { return (.start, .init()) }
     return nil
   }
 
@@ -2361,10 +2334,6 @@ extension PaneContainerViewController {
       return
     }
     switch actionId {
-    case "_ws_new_start_pane":
-      addColumnAndToast(
-        .start, toWorkspaceId: workspaceId,
-        toastLabel: "New Start Pane")
     case "_ws_new_browser_pane":
       addColumnAndToast(
         .newPaneHome, toWorkspaceId: workspaceId,

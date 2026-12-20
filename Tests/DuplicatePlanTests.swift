@@ -25,12 +25,6 @@ struct DuplicatePlanTests {
     #expect(plan?.address == source.address)
   }
 
-  @Test("a start pane duplicates to another start page")
-  func startSource() {
-    let source = PaneModel(address: .start, ghosttyApp: nil)
-    #expect(PaneContainerViewController.duplicatePlan(for: source)?.address.kind == .start)
-  }
-
   @Test("a blank browser with no URL can't be duplicated")
   func blankBrowserWithoutURL() {
     let source = PaneModel(address: .blankBrowser, ghosttyApp: nil)

@@ -15,7 +15,6 @@ struct InternalPaneSuggestionTests {
   func fullNameMatches() {
     #expect(PaneContainerViewController.internalPaneMatches(query: "terminal") == [.terminal])
     #expect(PaneContainerViewController.internalPaneMatches(query: "finder") == [.finder])
-    #expect(PaneContainerViewController.internalPaneMatches(query: "start") == [.start])
   }
 
   @Test("a prefix of two or more characters matches")
@@ -23,7 +22,6 @@ struct InternalPaneSuggestionTests {
     #expect(PaneContainerViewController.internalPaneMatches(query: "te") == [.terminal])
     #expect(PaneContainerViewController.internalPaneMatches(query: "term") == [.terminal])
     #expect(PaneContainerViewController.internalPaneMatches(query: "fi") == [.finder])
-    #expect(PaneContainerViewController.internalPaneMatches(query: "st") == [.start])
   }
 
   @Test("a single character matches nothing")

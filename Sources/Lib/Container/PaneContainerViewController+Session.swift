@@ -390,7 +390,8 @@ extension PaneContainerViewController {
     focusedWorkspaceIndex = index
 
     for (colIdx, colState) in wsState.columns.enumerated() {
-      guard let firstPaneState = colState.panes.first else { continue }
+      let paneStates = colState.panes.map(Self.restoredPaneState)
+      guard let firstPaneState = paneStates.first else { continue }
       let firstAddress = PaneAddress(firstPaneState.address) ?? .terminal
 
       let firstIsLive = livePane.map { $0 == (colIdx, 0) } ?? false
@@ -420,7 +421,7 @@ extension PaneContainerViewController {
         column.panes.first?.title = title
       }
 
-      for (offset, paneState) in colState.panes.dropFirst().enumerated() {
+      for (offset, paneState) in paneStates.dropFirst().enumerated() {
         let paneIdx = offset + 1
         let address = PaneAddress(paneState.address) ?? .terminal
         let isLive = livePane.map { $0 == (colIdx, paneIdx) } ?? false
@@ -515,5 +516,16 @@ extension PaneContainerViewController {
     terminal.recordAgentSession(event, session: session, pid: pid)
     scheduleSessionAutosave()
     return nil
+  }
+
+  /// The state a saved pane reopens from. A start page, which panes no
+  /// longer have, reopens as a fresh blank page: its URL bar offers what
+  /// the start page did. Nothing else saved with it carries over — a
+  /// title or a page history would put the blank page back under the
+  /// start page's name and address.
+  static func restoredPaneState(_ saved: SessionState.PaneState) -> SessionState.PaneState {
+    let url = PaneAddress(saved.address)?.url
+    guard url?.scheme == PaneAddress.internalScheme, url?.host() == "start" else { return saved }
+    return SessionState.PaneState(address: PaneAddress.blankBrowser.description)
   }
 }

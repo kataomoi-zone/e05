@@ -598,15 +598,6 @@ extension PaneContainerViewController {
         handler: { [weak self] in self?.openNewColumnBar() }
       ),
       Action(
-        id: "new_start_pane",
-        title: "New Start Pane",
-        menuTitle: "New Start Pane Here",
-        handler: { [weak self] in
-          self?.addColumn(address: .start)
-          self?.showToast("New Start Pane")
-        }
-      ),
-      Action(
         id: "new_browser_pane",
         title: "New Browser Pane",
         menuTitle: "New Browser Pane Here",

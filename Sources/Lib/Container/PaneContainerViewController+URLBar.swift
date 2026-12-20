@@ -592,10 +592,10 @@ extension PaneContainerViewController {
   ///
   /// These rows never take the top slot, and the inline completion
   /// refuses their scheme (``URLBarInlineCompletion/hostSuffix``). Both
-  /// matter because the match is a prefix: without them, typing "st"
-  /// would fill the field to "start" — an `e05://` address parses with
-  /// the pane's name as its host — and Return would replace the page
-  /// with the start pane instead of searching or completing a site.
+  /// matter because the match is a prefix: without them, typing "te"
+  /// would fill the field to "terminal" — an `e05://` address parses
+  /// with the pane's name as its host — and Return would replace the
+  /// page with a terminal instead of searching or completing a site.
   func internalPaneSuggestions(query: String) -> [Suggestion] {
     Self.internalPaneMatches(query: query).map { destination in
       // The finder row resolves through `newFinderPaneAddress()` so it
@@ -605,7 +605,6 @@ extension PaneContainerViewController {
         switch destination {
         case .terminal: .terminal
         case .finder: newFinderPaneAddress()
-        case .start: .start
         }
       return Suggestion(
         url: address.url.absoluteString,
@@ -619,7 +618,6 @@ extension PaneContainerViewController {
   enum InternalPaneDestination: String, CaseIterable {
     case terminal
     case finder
-    case start
 
     /// Row label. Named for what selecting the row produces, not for
     /// the address behind it — the address is an implementation detail
@@ -628,7 +626,6 @@ extension PaneContainerViewController {
       switch self {
       case .terminal: "Terminal Pane"
       case .finder: "Finder Pane"
-      case .start: "Start Page"
       }
     }
   }

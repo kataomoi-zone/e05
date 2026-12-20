@@ -873,7 +873,6 @@ final class SidebarViewController: NSViewController {
       let last = pane.address.url.lastPathComponent
       return last.isEmpty || last == "/" ? "Finder" : last
     case .settings: return "Settings"
-    case .start: return "Start"
     case .list(let page): return page.title
     case .unknown: return "(unknown)"
     }
@@ -898,8 +897,6 @@ final class SidebarViewController: NSViewController {
       return NSImage(systemSymbolName: "folder", accessibilityDescription: nil)
     case .settings:
       return NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
-    case .start:
-      return NSImage(systemSymbolName: "sparkles", accessibilityDescription: nil)
     case .list(let page):
       return NSImage(systemSymbolName: page.symbolName, accessibilityDescription: nil)
     case .unknown:

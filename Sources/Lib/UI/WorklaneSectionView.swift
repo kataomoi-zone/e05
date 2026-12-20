@@ -2024,8 +2024,8 @@ extension WorklaneSectionView: NSMenuDelegate {
       buildTerminalPaneMenu(menu, paneNode: paneNode, input: input)
     case .finder:
       buildFinderPaneMenu(menu, paneNode: paneNode, input: input)
-    case .start, .list:
-      // The start page and the list pages have no pane-specific
+    case .list:
+      // The list pages have no pane-specific
       // actions, but still need the common footer (Split / Move to
       // Workspace / Close Pane / …) so they can be managed from the
       // worklane like any other pane.
@@ -2477,9 +2477,6 @@ extension WorklaneSectionView: NSMenuDelegate {
       to: menu, sentinel: "_ws_rename",
       title: "Rename Workspace", workspaceId: workspaceId)
     menu.addItem(.separator())
-    appendWorkspaceItem(
-      to: menu, sentinel: "_ws_new_start_pane",
-      title: "New Start Pane", workspaceId: workspaceId)
     appendWorkspaceItem(
       to: menu, sentinel: "_ws_new_browser_pane",
       title: "New Browser Pane", workspaceId: workspaceId)

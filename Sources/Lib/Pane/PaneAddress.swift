@@ -34,7 +34,6 @@ public struct PaneAddress: Equatable, Sendable, CustomStringConvertible {
       case "terminal": return .terminal
       case "finder": return .finder
       case "settings": return .settings
-      case "start": return .start
       default: return ListPage(rawValue: host).map(Kind.list) ?? .unknown
       }
     case "https", "http", "about", Self.fileScheme, Self.extensionScheme:
@@ -51,10 +50,6 @@ public struct PaneAddress: Equatable, Sendable, CustomStringConvertible {
     case browser
     case finder
     case settings
-    /// Native start page (`e05://start`): a new-pane launcher with
-    /// quick actions for terminal / finder; typing a URL switches it
-    /// to a browser.
-    case start
     case list(ListPage)
     case unknown
   }
@@ -118,8 +113,6 @@ public struct PaneAddress: Equatable, Sendable, CustomStringConvertible {
 
   public static let terminal = PaneAddress(URL(string: "\(internalScheme)://terminal")!)
   public static let settings = PaneAddress(URL(string: "\(internalScheme)://settings")!)
-  /// Native start page shown for a new pane in place of `about:blank`.
-  public static let start = PaneAddress(URL(string: "\(internalScheme)://start")!)
 
   public static func list(_ page: ListPage) -> PaneAddress {
     PaneAddress(URL(string: "\(internalScheme)://\(page.rawValue)")!)
@@ -135,9 +128,7 @@ public struct PaneAddress: Equatable, Sendable, CustomStringConvertible {
   /// etc.). Resolves through `PreferencesStore.shared.preferences.homeURL`
   /// at call time so toggling the setting in the Settings window takes
   /// effect on the next new pane without a relaunch. Falls back to
-  /// ``blankBrowser`` when the preference is unset or fails to parse —
-  /// the start page is its own pane kind (``start``), reached by the
-  /// New Start Pane action rather than seeded here.
+  /// ``blankBrowser`` when the preference is unset or fails to parse.
   @MainActor
   public static var newPaneHome: PaneAddress {
     let home = (PreferencesStore.shared.preferences.homeURL ?? "")

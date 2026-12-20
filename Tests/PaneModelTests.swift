@@ -214,7 +214,7 @@ struct PaneModelTests {
     #expect(pane.browserView?.webView.isLoading == true)
   }
 
-  /// A URL typed on a start page or a terminal pane builds a new browser
+  /// A URL typed on a terminal or a finder pane builds a new browser
   /// pane rather than navigating one, and its visit has to reach the
   /// history as typed all the same: typed visits carry the suggestion
   /// ranking. Any other new pane (a link, `e05 open`) stays untyped.

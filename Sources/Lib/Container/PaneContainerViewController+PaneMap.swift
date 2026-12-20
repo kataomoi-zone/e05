@@ -657,7 +657,7 @@ extension PaneContainerViewController {
   /// itself. Lowering a pane's opacity asks AppKit to composite that whole
   /// subtree differently, and what went missing under it was exactly the
   /// content its panes draw for themselves — a suspended pane's logo and
-  /// title, a start pane's logo — leaving the Reload button, which has a
+  /// title — leaving the Reload button, which has a
   /// layer of its own, sitting alone on an empty pane. A cover can only
   /// wash what is underneath it.
   private func dimPaneMapPanes(except selected: NSView) {
