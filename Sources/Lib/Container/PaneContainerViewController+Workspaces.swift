@@ -324,7 +324,7 @@ extension PaneContainerViewController {
 
   /// Seed address for a new workspace's first pane when the caller
   /// doesn't override it: the user's configured initial-pane kind
-  /// (default start page). Resolved at call time so toggling the
+  /// (default a blank page). Resolved at call time so toggling the
   /// preference takes effect on the next new workspace.
   private var configuredInitialPaneAddress: PaneAddress {
     let preset = InitialPaneKindPreset.resolve(PreferencesStore.shared.preferences.initialPaneKind)
@@ -336,7 +336,7 @@ extension PaneContainerViewController {
   /// Create a new workspace with an auto-assigned accent color and an
   /// initial pane, then slide it into view. The seed pane is the
   /// user's configured initial-pane kind (``InitialPaneKindPreset``,
-  /// default start page) unless a caller passes `initialAddress` — the
+  /// default a blank page under the floating URL bar) unless a caller passes `initialAddress` — the
   /// "Open in New Workspace" link path does, so the destination
   /// browser pane is the workspace's only pane instead of landing
   /// next to a seeded terminal. `isPrivate`
@@ -428,8 +428,20 @@ extension PaneContainerViewController {
     // the slide reads "the new workspace lives at index N relative
     // to the previously focused one" rather than always sliding up.
     let slidingUp = insertIndex > previousFocusedIndex
+    let opensAddressBar =
+      initialAddress == nil
+      && InitialPaneKindPreset.resolve(PreferencesStore.shared.preferences.initialPaneKind)
+        == .addressBar
     animateSlide(fromVC: fromVC, toVC: newVC, slidingUp: slidingUp) { [weak self] in
-      self?.restoreFocusInCurrentWorkspace()
+      guard let self else { return }
+      self.restoreFocusInCurrentWorkspace()
+      // Opened once the slide lands: the bar sits over the window, and
+      // must not show above the workspace being left.
+      if opensAddressBar, self.currentWorkspace === newWorkspace,
+        let pane = self.focusedPane, pane.isBlankBrowser
+      {
+        self.openFloatingURLBar(for: pane)
+      }
     }
   }
 

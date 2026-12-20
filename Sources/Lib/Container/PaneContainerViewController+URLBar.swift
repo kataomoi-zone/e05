@@ -724,13 +724,15 @@ extension PaneContainerViewController {
     case .nothing: return false
     case .openedElsewhere: return true
     case .address(let address):
-      // A terminal starts where New Terminal Pane would start it.
-      addColumn(
-        address: address,
-        dependencies: address.kind == .terminal
-          ? newTerminalPaneDependencies : .init(initialTransition: .typed))
+      addColumn(address: address, dependencies: typedPaneDependencies(for: address))
       return true
     }
+  }
+
+  /// How a pane opened at a typed `address` starts: a terminal where
+  /// New Terminal Pane would start it, a page as a typed visit.
+  private func typedPaneDependencies(for address: PaneAddress) -> PaneDependencies {
+    address.kind == .terminal ? newTerminalPaneDependencies : .init(initialTransition: .typed)
   }
 
   /// Open what was typed in `pane`: same-type navigates in place,
@@ -749,7 +751,8 @@ extension PaneContainerViewController {
       // Cross-type: build a fresh PaneModel for the new kind and
       // splice it into the column at the same index.
       replacePane(
-        pane, with: makePane(address: newAddress, dependencies: .init(initialTransition: .typed)))
+        pane,
+        with: makePane(address: newAddress, dependencies: typedPaneDependencies(for: newAddress)))
       return true
     }
     // Same type: navigate in place
@@ -934,6 +937,12 @@ extension PaneContainerViewController {
     prepareSuggestions()
   }
 
+  /// Whether the floating bar offers a terminal and a finder pane: it
+  /// opens a new column, or is for a blank page, which they can replace.
+  private var floatingURLBarOffersNewPanes: Bool {
+    floatingURLBarOpensColumn || floatingURLBarPane?.isBlankBrowser == true
+  }
+
   /// Whether what is typed into the floating bar stays out of the
   /// search engine and the learning store: it is for a private
   /// workspace. A pane not found in any workspace counts as private.
@@ -943,10 +952,10 @@ extension PaneContainerViewController {
     return workspaceContaining(pane: pane)?.isPrivate ?? true
   }
 
-  /// The ⌘T bar's rows before anything is typed: the two panes that
-  /// have no address to type, under the keys that open them, then the
-  /// pages visited last.
-  func newColumnSuggestions() -> [Suggestion] {
+  /// The rows of the ⌘T bar, or a blank page's, before anything is
+  /// typed: the two panes that have no address to type, under the keys
+  /// that open them, then the pages visited last.
+  func newPaneSuggestions() -> [Suggestion] {
     let panes = [
       Suggestion(
         url: PaneAddress.terminal.url.absoluteString,
@@ -1020,23 +1029,31 @@ extension PaneContainerViewController {
         searchPhrases: self.searchPhrases(for: query, privately: self.floatingURLBarIsPrivate))
     }
     entry.emptyTextSuggestions = { [weak self] in
-      guard let self, self.floatingURLBarOpensColumn else { return [] }
-      return self.newColumnSuggestions()
+      guard let self, self.floatingURLBarOffersNewPanes else { return [] }
+      return self.newPaneSuggestions()
     }
-    // ⌘1 / ⌘2 open a terminal / finder from the ⌘T bar, what the two
-    // rows offer, without reaching for them.
+    // ⌘1 / ⌘2 open a terminal / finder, what the two rows offer,
+    // without reaching for them.
     floatingURLBar.onKeyEquivalent = { [weak self] event in
-      guard let self, self.floatingURLBarOpensColumn,
+      guard let self, self.floatingURLBarOffersNewPanes,
         event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command
       else { return false }
-      let id: String
+      let address: PaneAddress
       switch event.charactersIgnoringModifiers {
-      case "1": id = "new_terminal_pane"
-      case "2": id = "new_finder_pane"
+      case "1": address = .terminal
+      case "2": address = self.newFinderPaneAddress()
       default: return false
       }
-      self.floatingURLBar.dismiss()
-      if let action = self.actions().first(where: { $0.id == id }) { self.run(action) }
+      if self.floatingURLBarOpensColumn {
+        self.floatingURLBar.dismiss()
+        self.addColumn(address: address, dependencies: self.typedPaneDependencies(for: address))
+      } else if let pane = self.floatingURLBarPane {
+        self.floatingURLBar.dismiss()
+        self.replacePane(
+          pane,
+          with: self.makePane(
+            address: address, dependencies: self.typedPaneDependencies(for: address)))
+      }
       return true
     }
     floatingURLBar.onDismiss = { [weak self] in

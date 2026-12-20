@@ -6,19 +6,20 @@ import Testing
 @Suite("InitialPaneKindPreset")
 @MainActor
 struct InitialPaneKindPresetTests {
-  @Test("resolve nil falls back to start")
+  @Test("resolve nil falls back to the address bar")
   func resolveNil() {
-    #expect(InitialPaneKindPreset.resolve(nil) == .start)
+    #expect(InitialPaneKindPreset.resolve(nil) == .addressBar)
   }
 
-  @Test("resolve unknown identifier falls back to start")
+  @Test("resolve unknown identifier falls back to the address bar")
   func resolveUnknown() {
-    #expect(InitialPaneKindPreset.resolve("unknown") == .start)
-    #expect(InitialPaneKindPreset.resolve("") == .start)
+    #expect(InitialPaneKindPreset.resolve("unknown") == .addressBar)
+    #expect(InitialPaneKindPreset.resolve("") == .addressBar)
   }
 
   @Test("resolve known identifier returns the matching case")
   func resolveKnown() {
+    #expect(InitialPaneKindPreset.resolve("start") == .start)
     #expect(InitialPaneKindPreset.resolve("terminal") == .terminal)
     #expect(InitialPaneKindPreset.resolve("browser") == .browser)
     #expect(InitialPaneKindPreset.resolve("finder") == .finder)
@@ -33,6 +34,7 @@ struct InitialPaneKindPresetTests {
 
   @Test("each preset seeds the matching pane kind")
   func addressKind() {
+    #expect(InitialPaneKindPreset.addressBar.address == .blankBrowser)
     #expect(InitialPaneKindPreset.start.address.kind == .start)
     #expect(InitialPaneKindPreset.terminal.address.kind == .terminal)
     #expect(InitialPaneKindPreset.finder.address.kind == .finder)
