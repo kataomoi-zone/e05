@@ -21,6 +21,22 @@ struct WorkspaceTests {
     #expect(a.id != b.id)
   }
 
+  @Test("a closed pane is not live, though something still holds it")
+  @MainActor func livePane() {
+    let open = PaneModel(address: .blankBrowser, ghosttyApp: nil)
+    let closed = PaneModel(address: .blankBrowser, ghosttyApp: nil)
+    let other = WorkspaceModel()
+    let ws = WorkspaceModel()
+    let column = ColumnModel(pane: open)
+    column.panes.append(closed)
+    ws.columns = [column]
+    #expect(PaneContainerViewController.livePane(closed, in: [other, ws]) === closed)
+    column.panes.removeLast()
+    #expect(PaneContainerViewController.livePane(closed, in: [other, ws]) == nil)
+    #expect(PaneContainerViewController.livePane(open, in: [other, ws]) === open)
+    #expect(PaneContainerViewController.livePane(nil, in: [other, ws]) == nil)
+  }
+
   @Test("displayName falls back to the positional label when unnamed")
   @MainActor func displayNameFallback() {
     let ws = WorkspaceModel()

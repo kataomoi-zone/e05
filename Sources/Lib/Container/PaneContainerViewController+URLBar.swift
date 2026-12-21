@@ -957,8 +957,12 @@ extension PaneContainerViewController {
   /// exited). Looked up, since the undo stash keeps a closed pane alive
   /// for a while.
   private var floatingURLBarTarget: PaneModel? {
-    guard !floatingURLBarOpensColumn, let pane = floatingURLBarPane else { return nil }
-    return locatePane(id: pane.id)?.pane
+    floatingURLBarOpensColumn ? nil : Self.livePane(floatingURLBarPane, in: workspaces)
+  }
+
+  /// `pane` while one of `workspaces` still holds it.
+  static func livePane(_ pane: PaneModel?, in workspaces: [WorkspaceModel]) -> PaneModel? {
+    workspaces.lazy.flatMap(\.columns).flatMap(\.panes).first { $0.id == pane?.id }
   }
 
   /// Whether the floating bar offers a terminal and a finder pane: it
