@@ -2,7 +2,7 @@
 # only: a dispatch cuts a date-based CalVer tag, builds everything from
 # source in this public CI run (GhosttyKit included, for supply-chain
 # transparency), and attaches a build-provenance attestation to the
-# published zip. Distribution is the release asset itself: no Homebrew
+# published disk image and zip. Distribution is the release asset itself: no Homebrew
 # cask bump runs from here, deliberately.
 #
 # Required repository secrets:
@@ -215,7 +215,7 @@ jobs:
           security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
           rm -f "$CERT_PATH"
 
-      # --- Assemble + sign the .app, then notarize + staple into a zip ---
+      # --- Assemble + sign the .app, then notarize + staple into a zip and a dmg ---
       - name: Build, sign, notarize
         id: build
         env:
@@ -246,7 +246,10 @@ jobs:
             echo "zip path $ZIP != expected $EXPECT" >&2
             exit 1
           fi
+          DMG="${ZIP%.zip}.dmg"
+          test -f "$DMG"
           echo "zip=${ZIP}" >> "$GITHUB_OUTPUT"
+          echo "dmg=${DMG}" >> "$GITHUB_OUTPUT"
 
       # --- Supply-chain: attest that this artifact came from this run ---
       # `actions/attest` with no predicate input generates SLSA build
@@ -256,7 +259,9 @@ jobs:
       - name: Attest build provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-path: ${{ steps.build.outputs.zip }}
+          subject-path: |
+            ${{ steps.build.outputs.dmg }}
+            ${{ steps.build.outputs.zip }}
 
       # --- Sparkle feed. Signed over the stapled zip, so the bytes it
       # attests are the ones the release serves. Published as an asset of
@@ -289,6 +294,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.ver.outputs.version }}
+          DMG: ${{ steps.build.outputs.dmg }}
           ZIP: ${{ steps.build.outputs.zip }}
           APPCAST: ${{ steps.appcast.outputs.path }}
           NOTE: ${{ inputs.note }}
@@ -311,7 +317,7 @@ jobs:
             section "New" feat
             section "Fixes" fix
           } > "$RUNNER_TEMP/notes.md"
-          gh release create "$VERSION" "$ZIP" "$APPCAST" \
+          gh release create "$VERSION" "$DMG" "$ZIP" "$APPCAST" \
             --title "$VERSION" \
             --notes-file "$RUNNER_TEMP/notes.md" \
             --generate-notes ${PREV:+--notes-start-tag "$PREV"}

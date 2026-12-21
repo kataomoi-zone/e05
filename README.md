@@ -33,7 +33,7 @@ Alpha. macOS 26+ only.
 
 Requires **macOS 26 (Tahoe) or later** on Apple Silicon.
 
-Download `e05-<version>.zip` from the [latest release](https://github.com/kataomoi-zone/e05/releases/latest), unzip it, and drag `e05.app` into `/Applications`.
+Download `e05-<version>.dmg` from the [latest release](https://github.com/kataomoi-zone/e05/releases/latest), open it, and drag `e05.app` onto `Applications`. The `.zip` next to it holds the same app; updates come from that one.
 
 Builds are Developer ID-signed and notarised by Apple, so the app opens normally — no right-click-Open, no `xattr` incantation.
 
@@ -43,10 +43,10 @@ To use the bundled `e05` command from your shell, see [CLI](#cli).
 
 ### Verifying a download
 
-Every release zip carries a build-provenance attestation, signed evidence that this exact file came out of this repository's public CI at a specific commit rather than someone's laptop:
+Every release `.dmg` and `.zip` carries a build-provenance attestation, signed evidence that this exact file came out of this repository's public CI at a specific commit rather than someone's laptop:
 
 ```bash
-gh attestation verify e05-<version>.zip --repo kataomoi-zone/e05
+gh attestation verify e05-<version>.dmg --repo kataomoi-zone/e05
 ```
 
 Nothing in the app requires this — it is there for anyone who would rather not take a binary on faith.
@@ -243,7 +243,7 @@ Releases are cut by CI (`.github/workflows/release.yml`) — a manual dispatch t
 ```bash
 swift build -c release
 ./scripts/build_app.sh release    # Developer ID-signed + Hardened Runtime + secure timestamp
-./scripts/notarize.sh             # notarise, staple, emit a distributable zip
+./scripts/notarize.sh             # notarise, staple, emit a distributable zip and dmg
 ```
 
 See `scripts/notarize.sh --help` for the required `E05_NOTARY_*` variables.

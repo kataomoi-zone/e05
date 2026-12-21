@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Submit a Developer ID-signed e05.app to Apple's notarisation
-# service, staple the resulting ticket, and emit a distributable
-# zip ready for upload to a release page.
+# service, staple the resulting ticket, and emit a zip (what Sparkle
+# updates from) and a disk image (what people download) for a release.
 #
 # Sign is out of scope here: `scripts/build_app.sh release` with
 # `E05_SIGN_IDENTITY=...` is expected to have produced the bundle.
@@ -25,8 +25,9 @@
 #   --zip build/release/e05-<CFBundleShortVersionString>.zip
 #
 # Output:
-#   <zip-path> with the stapled .app inside.
-#   On success: prints the zip path on stdout.
+#   <zip-path> with the stapled .app inside, and next to it a signed,
+#   notarised and stapled .dmg of the same name with that .app.
+#   On success: the last line on stdout is the zip path.
 #   On failure: prints the notarytool log JSON on stderr and
 #   exits 1.
 
@@ -41,7 +42,7 @@ Usage:
 
 Options:
   --app PATH    Override input .app (default: build/release/e05.app)
-  --zip PATH    Override output zip path
+  --zip PATH    Override output zip path; the .dmg goes next to it
                 (default: build/release/e05-<short-version>.zip)
   --dry-run     Validate inputs (env vars present, .app exists,
                 signature verifies) without submitting to Apple.
@@ -133,6 +134,7 @@ SHORT_VERSION="${SHORT_VERSION//[^A-Za-z0-9.-]/_}"
 if [[ -z "$ZIP_PATH" ]]; then
     ZIP_PATH="$REPO_ROOT/build/release/e05-${SHORT_VERSION}.zip"
 fi
+DMG_PATH="${ZIP_PATH%.zip}.dmg"
 
 # Pre-submission seal check: an adhoc-signed bundle reaches the
 # notarisation server and gets rejected with a vague "not signed
@@ -144,15 +146,14 @@ codesign --verify --deep --strict --verbose=2 "$APP_PATH" >/dev/null 2>&1 || {
     exit 1
 }
 
-# Reject ad-hoc signatures explicitly. notarytool would reject
-# them too but only after upload + a multi-minute queue wait;
-# checking the Signature line locally saves the round trip.
-# Capture into a variable so the SIGPIPE that `grep -q` would
-# otherwise raise against codesign does not leave a pipefail
-# residue if this block is ever lifted out of an `if` context.
+# Reject anything but a Developer ID signature. notarytool would too,
+# but only after upload + a multi-minute queue wait; checking the
+# Authority line locally saves the round trip. Capture into a variable
+# so the SIGPIPE that `grep -q` would otherwise raise against codesign
+# does not trip pipefail.
 SIG_INFO="$(codesign -dvvv "$APP_PATH" 2>&1 || true)"
-if grep -qE "^Signature=adhoc" <<<"$SIG_INFO"; then
-    echo "notarize.sh: $APP_PATH is ad-hoc signed; notarisation requires a Developer ID identity." >&2
+if ! grep -q "^Authority=Developer ID Application" <<<"$SIG_INFO"; then
+    echo "notarize.sh: $APP_PATH is not signed with a Developer ID; notarisation requires one." >&2
     echo "Re-sign with \`E05_SIGN_IDENTITY=\"Developer ID Application: <Name> (<TEAM_ID>)\" scripts/build_app.sh release\`." >&2
     exit 1
 fi
@@ -161,12 +162,63 @@ if (( DRY_RUN )); then
     echo "notarize.sh: dry-run OK"
     echo "  app:   $APP_PATH"
     echo "  zip:   $ZIP_PATH"
+    echo "  dmg:   $DMG_PATH"
     echo "  ver:   $SHORT_VERSION"
     echo "  key:   $E05_NOTARY_KEY_PATH"
     echo "  keyid: $E05_NOTARY_KEY_ID"
     echo "  iss:   $E05_NOTARY_ISSUER"
     exit 0
 fi
+
+# Submit one archive and wait for the verdict; exits unless accepted.
+submit() {
+    local archive="$1" submission_id status
+    echo "notarize.sh: submitting $(basename "$archive") to Apple (typically 5–15 minutes)…"
+    # --wait blocks until the submission reaches a terminal state so
+    # the script can branch on status without manual polling. The
+    # submission id is captured separately because `notarytool log`
+    # needs it on the failure path.
+    if ! xcrun notarytool submit "$archive" \
+            --key "$E05_NOTARY_KEY_PATH" \
+            --key-id "$E05_NOTARY_KEY_ID" \
+            --issuer "$E05_NOTARY_ISSUER" \
+            --wait \
+            --output-format json \
+            > "$SUBMIT_LOG" 2>&1; then
+        echo "notarize.sh: xcrun notarytool submit failed" >&2
+        cat "$SUBMIT_LOG" >&2
+        exit 1
+    fi
+
+    submission_id="$(plutil -extract id raw -o - "$SUBMIT_LOG" 2>/dev/null || true)"
+    status="$(plutil -extract status raw -o - "$SUBMIT_LOG" 2>/dev/null || true)"
+
+    if [[ "$status" != "Accepted" ]]; then
+        echo "notarize.sh: notarisation status = '$status' (id=$submission_id)" >&2
+        # Always dump the raw submit output so a malformed JSON or
+        # missing status field still leaves a forensic trail rather
+        # than a bare "status = ''" with no context.
+        echo "notarize.sh: notarytool submit raw output:" >&2
+        cat "$SUBMIT_LOG" >&2
+        if [[ -n "$submission_id" ]]; then
+            echo "notarize.sh: fetching detailed log…" >&2
+            xcrun notarytool log "$submission_id" \
+                --key "$E05_NOTARY_KEY_PATH" \
+                --key-id "$E05_NOTARY_KEY_ID" \
+                --issuer "$E05_NOTARY_ISSUER" >&2 \
+                || echo "notarize.sh: notarytool log fetch failed (id=$submission_id)" >&2
+        fi
+        exit 1
+    fi
+
+    echo "notarize.sh: notarisation accepted (id=$submission_id)"
+}
+
+# Until every step has passed, any exit takes the archives with it, so
+# neither an un-stapled nor a half-made one is left to be published.
+WORK="$(mktemp -d)"
+SUBMIT_LOG="$WORK/submit.json"
+trap 'rm -rf "$WORK" "$ZIP_PATH" "$DMG_PATH"' EXIT
 
 mkdir -p "$(dirname "$ZIP_PATH")"
 
@@ -177,75 +229,20 @@ mkdir -p "$(dirname "$ZIP_PATH")"
 echo "notarize.sh: packaging $APP_PATH → $ZIP_PATH"
 ditto -c -k --keepParent "$APP_PATH" "$ZIP_PATH"
 
-echo "notarize.sh: submitting to Apple (typically 5–15 minutes)…"
-# --wait blocks until the submission reaches a terminal state so
-# the script can branch on status without manual polling. The
-# submission id is captured separately because `notarytool log`
-# needs it on the failure path.
-SUBMIT_LOG="$(mktemp)"
-trap 'rm -f "$SUBMIT_LOG"' EXIT
+submit "$ZIP_PATH"
 
-if ! xcrun notarytool submit "$ZIP_PATH" \
-        --key "$E05_NOTARY_KEY_PATH" \
-        --key-id "$E05_NOTARY_KEY_ID" \
-        --issuer "$E05_NOTARY_ISSUER" \
-        --wait \
-        --output-format json \
-        > "$SUBMIT_LOG" 2>&1; then
-    echo "notarize.sh: xcrun notarytool submit failed" >&2
-    cat "$SUBMIT_LOG" >&2
-    rm -f "$ZIP_PATH"
-    exit 1
-fi
-
-# Parse the submission id and status out of notarytool's JSON.
-# notarytool emits JSON, and python3 is guaranteed to be present
-# because the Xcode Command Line Tools that ship notarytool also
-# install python3 — so this never adds an extra dependency.
-SUBMISSION_ID="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("id",""))' "$SUBMIT_LOG" 2>/dev/null || echo "")"
-STATUS="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("status",""))' "$SUBMIT_LOG" 2>/dev/null || echo "")"
-
-if [[ "$STATUS" != "Accepted" ]]; then
-    echo "notarize.sh: notarisation status = '$STATUS' (id=$SUBMISSION_ID)" >&2
-    # Always dump the raw submit output so a malformed JSON or
-    # missing status field still leaves a forensic trail rather
-    # than a bare "status = ''" with no context.
-    echo "notarize.sh: notarytool submit raw output:" >&2
-    cat "$SUBMIT_LOG" >&2
-    if [[ -n "$SUBMISSION_ID" ]]; then
-        echo "notarize.sh: fetching detailed log…" >&2
-        xcrun notarytool log "$SUBMISSION_ID" \
-            --key "$E05_NOTARY_KEY_PATH" \
-            --key-id "$E05_NOTARY_KEY_ID" \
-            --issuer "$E05_NOTARY_ISSUER" >&2 \
-            || echo "notarize.sh: notarytool log fetch failed (id=$SUBMISSION_ID)" >&2
-    fi
-    rm -f "$ZIP_PATH"
-    exit 1
-fi
-
-echo "notarize.sh: notarisation accepted (id=$SUBMISSION_ID)"
-
-# Once the submit succeeded, the un-stapled zip in $ZIP_PATH is
-# stale — it lacks the ticket and would still report
-# "Unnotarized Developer ID" on a machine without internet. Drop
-# it now and rebuild after stapling so the post-staple zip is the
-# only artefact left on disk regardless of which step fails next.
+# The submitted zip lacks the ticket and would still report
+# "Unnotarized Developer ID" on a machine without internet; it is
+# rebuilt after stapling.
 rm -f "$ZIP_PATH"
-trap 'rm -f "$SUBMIT_LOG" "$ZIP_PATH"' EXIT
 
 # Staple the ticket into the .app so Gatekeeper can verify it
-# offline. Failure here leaves no zip behind thanks to the EXIT
-# trap, so the next run cannot silently re-publish a stale bundle.
+# offline.
 echo "notarize.sh: stapling ticket into $APP_PATH"
 xcrun stapler staple "$APP_PATH"
 
 echo "notarize.sh: repackaging stapled app → $ZIP_PATH"
 ditto -c -k --keepParent "$APP_PATH" "$ZIP_PATH"
-
-# Reaching this line means the zip is the final intended
-# artefact; drop the cleanup so the EXIT trap does not erase it.
-trap 'rm -f "$SUBMIT_LOG"' EXIT
 
 # Final Gatekeeper assessment. The expected line is
 #   source=Notarized Developer ID
@@ -254,5 +251,25 @@ trap 'rm -f "$SUBMIT_LOG"' EXIT
 # rather than blocking — the surfaced output still lets the
 # operator confirm the assessment after the fact.
 spctl --assess --type execute --verbose=2 "$APP_PATH" 2>&1 | tail -5 || true
+
+# The disk image shows the app next to a link to /Applications to drag it
+# onto. It is made from the stapled app, so that the copy dragged out also
+# opens offline, and needs a ticket of its own to be opened itself.
+echo "notarize.sh: packaging stapled app → $DMG_PATH"
+mkdir "$WORK/image"
+ditto "$APP_PATH" "$WORK/image/$(basename "$APP_PATH")"
+ln -s /Applications "$WORK/image/Applications"
+rm -f "$DMG_PATH"
+diskutil image create from --format UDZO --volumeName e05 "$WORK/image" "$DMG_PATH"
+# Signed with the app's own certificate, picked by hash: its name matches
+# two while a renewed one and the old one are both in the keychain.
+codesign -d --extract-certificates="$WORK/cert" "$APP_PATH"
+codesign --sign "$(shasum "$WORK/cert0" | cut -d ' ' -f 1)" --timestamp "$DMG_PATH"
+submit "$DMG_PATH"
+xcrun stapler staple "$DMG_PATH"
+spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG_PATH" 2>&1 | tail -5 || true
+
+# Both archives are final: keep them.
+trap 'rm -rf "$WORK"' EXIT
 
 echo "$ZIP_PATH"
