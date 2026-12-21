@@ -1142,28 +1142,6 @@ extension PaneContainerViewController {
     )
   }
 
-  /// Width of the user-visible portion of `scrollView`'s clip view,
-  /// with `contentInsets.left` / `.right` (the sidebar pinned inset
-  /// and any future trailing inset) excluded. NSClipView's
-  /// `bounds.width` itself stays at the full clip span regardless
-  /// of `contentInsets`, so any callsite that meant "how wide is
-  /// the part of the scroll view the user can actually see" must
-  /// subtract the insets — share this helper rather than open-
-  /// coding the subtraction so what is measured against it (the
-  /// handle drag's offer, scroll centring) agrees on the same notion
-  /// of "visible". Column shares are not among them: a hover peek
-  /// insets the clip view too, and would shrink every column for as
-  /// long as it lasts (see ``columnBaseWidth``).
-  func effectiveVisibleWidth(in scrollView: NSScrollView) -> CGFloat {
-    let insets = scrollView.contentInsets
-    // A hover peek's trailing reserve is compensation for its leading
-    // one, not chrome: nothing is hidden behind it, and counting it would
-    // make the window read a sidebar's width narrower than it is for as
-    // long as the pointer rests on the sidebar.
-    let trailing = hoverPeekScrollCompensation != 0 ? 0 : insets.right
-    return scrollView.contentView.bounds.width - insets.left - trailing
-  }
-
   /// How `computeScrollTargetX` should seat a column in the viewport.
   /// `.frameIn` is the minimal fit (the default, used by focus
   /// navigation); the others drive the explicit align / centre actions
@@ -1191,36 +1169,24 @@ extension PaneContainerViewController {
   /// `.alignRight` pin the column to the matching viewport edge. The
   /// math lives in the pure `columnScrollTargetX` so it is unit testable
   /// without an AppKit view tree.
-  /// Resolve the **logical** scroll origin (hover-peek-compensation-free)
-  /// that satisfies `mode` for `column`, or `nil` to leave the scroll
-  /// untouched. The live origin is `logicalOrigin + hoverPeekScrollCompensation`;
-  /// the appliers (`scrollToColumn` / `animateScroll`) add the live
-  /// compensation, so the column geometry stays in one consistent
-  /// coordinate frame regardless of sidebar state.
   ///
   /// During a hover-peek the sidebar overlays transiently and snaps back
   /// the instant the cursor leaves, so the column is framed for the
-  /// persistent (hidden) layout: the leading inset is ignored and the
-  /// compensation stripped from the current origin so the whole
-  /// computation runs in logical coordinates. A pinned sidebar reserves
-  /// its inset for real (no compensation is active then), so it is
-  /// honoured and `logical == live`.
+  /// persistent (hidden) layout, without the peek's insets. A pinned
+  /// sidebar reserves its inset for real, so it is honoured.
   func computeScrollTargetX(
     for column: ColumnModel, mode: ColumnScrollMode = .frameIn
   ) -> CGFloat? {
     let columnFrame = column.containerView.frame
-    let insets = scrollView.contentInsets
-    let comp = hoverPeekScrollCompensation
-    let insetLeft = comp != 0 ? 0 : insets.left
     return Self.columnScrollTargetX(
       mode: mode,
-      currentX: scrollView.contentView.bounds.origin.x - comp,
+      currentX: scrollView.contentView.bounds.origin.x,
       columnMinX: columnFrame.minX,
       columnWidth: columnFrame.width,
       visibleWidth: scrollView.contentView.bounds.width,
       contentWidth: stackView.frame.width,
-      insetLeft: insetLeft,
-      insetRight: comp != 0 ? 0 : insets.right,
+      insetLeft: bandLeadingInset(in: currentWorkspaceVC),
+      insetRight: 0,
       gap: WorkspaceViewController.outerMargin)
   }
 
@@ -1323,22 +1289,17 @@ extension PaneContainerViewController {
   /// NSScrollView's `animator().bounds.origin` is silently
   /// dropped when it shares a context with other implicit
   /// animations.
-  func animateScroll(toX logicalX: CGFloat) {
+  func animateScroll(toX targetX: CGFloat) {
     guard view.window != nil else { return }
-    // `logicalX` is a logical origin from `computeScrollTargetX`; the live
-    // origin adds the hover-peek compensation. Snap during a peek (same
-    // retract race as `scrollToColumn`) so `live == logical + comp` holds
-    // through the retract; animate otherwise.
-    let comp = hoverPeekScrollCompensation
-    let liveTarget = logicalX + comp
-    if comp != 0 {
-      scrollView.contentView.setBoundsOrigin(NSPoint(x: liveTarget, y: 0))
+    // Snap during a peek: same retract race as `scrollToColumn`.
+    if hoverPeekScrollCompensation != 0 {
+      scrollView.contentView.setBoundsOrigin(NSPoint(x: targetX, y: 0))
       return
     }
     NSAnimationContext.runAnimationGroup { ctx in
       ctx.duration = Self.paneAnimationDuration
       ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-      self.scrollView.contentView.animator().bounds.origin.x = liveTarget
+      self.scrollView.contentView.animator().bounds.origin.x = targetX
     }
   }
 

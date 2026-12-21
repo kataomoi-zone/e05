@@ -1212,7 +1212,7 @@ extension PaneContainerViewController {
       let endX = scrollView.contentView.bounds.origin.x
       let scrollTarget =
         column.isFolded
-        ? (endX == originX ? nil : endX - hoverPeekScrollCompensation)
+        ? (endX == originX ? nil : endX)
         : computeScrollTargetX(for: column, mode: .frameIn)
       let end = constraint.constant
       constraint.constant = start

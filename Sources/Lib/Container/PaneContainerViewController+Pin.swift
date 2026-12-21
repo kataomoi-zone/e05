@@ -33,6 +33,17 @@ extension PaneContainerViewController {
     currentLeadingInset + pinnedColumnReserve(in: vc)
   }
 
+  /// The part of ``totalLeadingInset(in:)`` that hides the strip for good,
+  /// which is what a scroll seats columns against. A hover peek only lies
+  /// over the strip, so its share is out, as is the trailing reserve that
+  /// matches it: the visible band runs to the clip view's trailing edge.
+  ///
+  /// Worked out from the state rather than read off the scroll view, whose
+  /// insets catch up with a peek a moment after it starts or ends.
+  func bandLeadingInset(in vc: WorkspaceViewController) -> CGFloat {
+    totalLeadingInset(in: vc) - hoverPeekScrollCompensation
+  }
+
   /// Leading x for a pinned column's overlay: the sidebar reserve minus
   /// any hover-peek compensation — so the pin stays put during a peek,
   /// matching the columns it overlays (which are compensated to not

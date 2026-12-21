@@ -56,23 +56,16 @@ public final class PaneContainerViewController: NSViewController {
   /// sidebar's footprint).
   weak var peekShield: SidebarPeekShieldView?
 
-  /// Hover-peek's "visual shift cancel" offset currently applied to
-  /// every workspace's `clipView.bounds.origin.x`. While the sidebar
-  /// is in `.hoverPeek` we inflate `scrollView.contentInsets.left`
-  /// (so AppKit treats the leading strip as off-document for cursor
-  /// and tracking dispatch) AND advance the scroll origin by the
-  /// same amount, so the visible content lands at its pre-peek
-  /// position. This property records the currently-applied advance
-  /// so `applySidebarLayout` can dispatch the *delta* to each
-  /// scroll view rather than recompute absolute offsets.
+  /// The part of every workspace's `scrollView.contentInsets.left` that
+  /// a hover peek adds, and 0 in every other state. The inset makes
+  /// AppKit treat the leading strip as off-document for cursor and
+  /// tracking dispatch. Writing it moves the scroll origin back by as
+  /// much, and `applySidebarLayout` moves the origin forward again, so
+  /// the columns stay where they were.
   ///
-  /// Scroll positions are reasoned about in *logical* coordinates —
-  /// the position the user perceives, independent of the active
-  /// sidebar state. Reading sites subtract this compensation
-  /// (`live - compensation = logical`) and writing sites add it back
-  /// (`logical + compensation = live`); `applySidebarLayout` dispatches
-  /// the delta to *every* VC's live origin so the invariant holds for
-  /// each of them.
+  /// The two moves cancel, so the scroll origin means the same during a
+  /// peek as outside one: it is read and written as it is. Only the
+  /// insets need this taken out (see ``bandLeadingInset(in:)``).
   var hoverPeekScrollCompensation: CGFloat = 0
 
   /// `scrollView.contentInsets.left` currently set on every

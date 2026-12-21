@@ -907,10 +907,9 @@ extension PaneContainerViewController {
   /// against the layout it is zooming to.
   private func settlePaneMapColumn(at index: Int) {
     guard let column = columns[safe: index], !column.isPinned,
-      let logicalX = computeScrollTargetX(for: column, mode: .settle)
+      let targetX = computeScrollTargetX(for: column, mode: .settle)
     else { return }
-    scrollView.contentView.setBoundsOrigin(
-      NSPoint(x: logicalX + hoverPeekScrollCompensation, y: 0))
+    scrollView.contentView.setBoundsOrigin(NSPoint(x: targetX, y: 0))
     scrollView.reflectScrolledClipView(scrollView.contentView)
   }
 

@@ -1568,24 +1568,12 @@ extension PaneContainerViewController {
   /// The part of `vc`'s document the user sees, as document x: from the
   /// clip view's origin, less a pinned sidebar on the leading side.
   ///
-  /// Read off the origin as it is, without the hover-peek compensation
-  /// taken out. Revealing a peek leaves the strip where it was on screen
-  /// (the inset it adds and the compensation cancel), so this is the same
-  /// band before, during and after one, and an anchor taken in a peek
-  /// lands where it was seen once the sidebar is pinned or gone. The
-  /// peek's own reserves are overlay, not chrome, and are left out.
-  private func visibleBand(in vc: WorkspaceViewController) -> (
-    minX: CGFloat, maxX: CGFloat, insetLeft: CGFloat
-  ) {
-    let peeking = hoverPeekScrollCompensation != 0
-    let insets = vc.scrollView.contentInsets
-    // A peek's inset is compensated in the origin; a pinned column's
-    // reserve inside it is not.
-    let insetLeft = insets.left - hoverPeekScrollCompensation
-    let insetRight = peeking ? 0 : insets.right
+  /// The same band before, during and after a hover peek (see
+  /// ``hoverPeekScrollCompensation``), so an anchor taken in one lands
+  /// where it was seen once the sidebar is pinned or gone.
+  private func visibleBand(in vc: WorkspaceViewController) -> (minX: CGFloat, maxX: CGFloat) {
     let clip = vc.scrollView.contentView.bounds
-    let minX = clip.origin.x + insetLeft
-    return (minX, minX + clip.width - insetLeft - insetRight, insetLeft)
+    return (clip.minX + bandLeadingInset(in: vc), clip.maxX)
   }
 
   /// Record where `vc`'s strip is scrolled to on its workspace, before it is
@@ -1699,7 +1687,7 @@ extension PaneContainerViewController {
   func applyScrollAnchor(_ anchor: ScrollAnchor?, in vc: WorkspaceViewController) {
     let workspace = vc.workspace
     let clip = vc.scrollView.contentView
-    let insetLeft = visibleBand(in: vc).insetLeft
+    let insetLeft = bandLeadingInset(in: vc)
     // A pinned column is on screen wherever the strip rests.
     let focused = workspace.columns[safe: workspace.focusedColumnIndex].flatMap {
       $0.isPinned ? nil : $0
@@ -1716,11 +1704,8 @@ extension PaneContainerViewController {
     } else {
       clip.setBoundsOrigin(NSPoint(x: -insetLeft, y: 0))
     }
-    // Against the same band the anchor was placed in, not through
-    // `computeScrollTargetX`, which measures a peek's band from the origin
-    // less the compensation and would put a peek's settle a sidebar's
-    // width off the anchor.
-    let band = visibleBand(in: vc)
+    // Not through `computeScrollTargetX`, which reads the workspace on
+    // screen; `vc` may be another.
     if let mode, let focused,
       let x = Self.columnScrollTargetX(
         mode: mode,
@@ -1729,8 +1714,8 @@ extension PaneContainerViewController {
         columnWidth: focused.containerView.frame.width,
         visibleWidth: clip.bounds.width,
         contentWidth: vc.stackView.frame.width,
-        insetLeft: band.insetLeft,
-        insetRight: clip.bounds.width - (band.maxX - clip.bounds.origin.x),
+        insetLeft: insetLeft,
+        insetRight: 0,
         gap: WorkspaceViewController.outerMargin)
     {
       clip.setBoundsOrigin(NSPoint(x: x, y: 0))

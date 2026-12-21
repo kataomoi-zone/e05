@@ -827,11 +827,8 @@ extension PaneContainerViewController {
     var minimumWidth: CGFloat = 0
     if pullingLeadingEdge {
       // How far the strip can still scroll back toward its leading end.
-      // The scroll bottoms out at `-contentInsets.left` in logical
-      // coordinates and the origin is live, hence the compensation term.
       let originX = scrollView.contentView.bounds.origin.x
-      let slack = max(
-        0, originX - (hoverPeekScrollCompensation - scrollView.contentInsets.left))
+      let slack = max(0, originX + bandLeadingInset(in: currentWorkspaceVC))
       minimumWidth = width - slack
     }
     return ColumnDrag(
@@ -993,7 +990,9 @@ extension PaneContainerViewController {
       // The scrollable range is exactly `content - visible`, the same
       // quantity `columnScrollTargetX` reads as "nothing to scroll for any
       // mode".
-      if !pullsLeadingEdge || stackView.frame.width > effectiveVisibleWidth(in: scrollView) {
+      let visible =
+        scrollView.contentView.bounds.width - bandLeadingInset(in: currentWorkspaceVC)
+      if !pullsLeadingEdge || stackView.frame.width > visible {
         return (focused, pullsLeadingEdge)
       }
     }
@@ -1427,9 +1426,8 @@ extension PaneContainerViewController {
     // `.frameIn` (the default) scrolls the minimum to reveal the column
     // and leaves the position untouched when it is already visible, so a
     // focus hop keeps neighbouring columns on screen; the explicit align
-    // / centre actions pass a fixed mode. `computeScrollTargetX` returns
-    // a *logical* origin — the live compensation is added at apply time.
-    guard let logicalX = computeScrollTargetX(for: column, mode: mode) else { return false }
+    // / centre actions pass a fixed mode.
+    guard let targetX = computeScrollTargetX(for: column, mode: mode) else { return false }
 
     // Defer the apply to a fresh run-loop tick. Mouse-event-driven paths
     // (direct pane click, sidebar row click) call scrollToColumn from
@@ -1445,26 +1443,19 @@ extension PaneContainerViewController {
     // animator cancels the previous one, producing a smooth re-target.
     DispatchQueue.main.async { [weak self] in
       guard let self else { return }
-      // The live origin is `logical + hoverPeekScrollCompensation`, read
-      // here at apply time. When `comp != 0` (a genuine hover-peek), snap
-      // instead of animating: the peek retracts by offsetting the origin
-      // by the compensation the instant the cursor leaves, and an
+      // Snap instead of animating during a hover peek: the retract
+      // rewrites the origin the instant the cursor leaves, and an
       // in-flight tween would win that race and leave the column a
-      // sidebar-width off the edge. Snapping keeps `live == logical + comp`
-      // true through the retract, and the peeked column sits under the
-      // overlay so no visible tween is lost. A peek→pinned promotion
-      // zeroes `comp` synchronously before this tick, so that path
-      // animates (the column is no longer under an overlay there).
-      let comp = self.hoverPeekScrollCompensation
-      let liveTarget = logicalX + comp
-      if comp != 0 {
-        self.scrollView.contentView.setBoundsOrigin(NSPoint(x: liveTarget, y: 0))
+      // sidebar-width off the edge. A peek→pinned promotion ends the
+      // peek synchronously before this tick, so that path animates.
+      if self.hoverPeekScrollCompensation != 0 {
+        self.scrollView.contentView.setBoundsOrigin(NSPoint(x: targetX, y: 0))
         return
       }
       NSAnimationContext.runAnimationGroup { context in
         context.duration = 0.25
         context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        self.scrollView.contentView.animator().bounds.origin.x = liveTarget
+        self.scrollView.contentView.animator().bounds.origin.x = targetX
       }
     }
     return true
