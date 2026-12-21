@@ -234,7 +234,8 @@ extension PaneContainerViewController {
     // below would override the scroll position its caller applies.
     // Session restore also runs before the window is attached, which
     // keeps it immediate anyway.
-    let animated = animated && view.window != nil
+    let scrolls = animated && view.window != nil
+    let animated = scrolls && canSlideColumnWidths
 
     // The insert animation below tweens to this.
     let targetWidth = wc.constant
@@ -305,7 +306,7 @@ extension PaneContainerViewController {
     // opens in place, and one that runs past the edge scrolls only as
     // far as it overflows. Not a trailing-edge seat, which moves the
     // view even when nothing needs to move.
-    let scrollTarget = animated ? computeScrollTargetX(for: column, mode: .frameIn) : nil
+    let scrollTarget = scrolls ? computeScrollTargetX(for: column, mode: .frameIn) : nil
 
     if animated {
       // Now that the target frame is known, snap the column back
@@ -1278,6 +1279,14 @@ extension PaneContainerViewController {
     }
   }
 
+  /// Whether a column's width may slide to its new value rather than land
+  /// at once. Not during a hover peek: `animateScroll(toX:)` snaps there,
+  /// and a strip still growing to its new width clamps the snap short of
+  /// the target.
+  var canSlideColumnWidths: Bool {
+    view.window != nil && hoverPeekScrollCompensation == 0
+  }
+
   /// Tween the scroll view to the given X in its own animation
   /// group, matching `paneAnimationDuration` so the scroll runs
   /// in visual lockstep with a concurrent insert / expand layout
@@ -1666,7 +1675,7 @@ extension PaneContainerViewController {
       // resolve the final frame for `animateScroll(toX:)`.
       let (column, wc) = makeColumn(around: pane, fraction: closed.columnWidth)
       let targetWidth = wc.constant
-      let animated = view.window != nil
+      let animated = canSlideColumnWidths
 
       if animated {
         // Hide the restored column's contents through the width
@@ -1710,7 +1719,7 @@ extension PaneContainerViewController {
       // `insertColumn` for the 1-pixel-sliver pitfall.
       // A reopened column centres on arrival; a new one frames in
       // (`insertColumn`).
-      let scrollTarget = animated ? computeScrollTargetX(for: column, mode: .center) : nil
+      let scrollTarget = computeScrollTargetX(for: column, mode: .center)
 
       if animated {
         // Snap to width 0 for the animation start now that the

@@ -1169,7 +1169,7 @@ extension PaneContainerViewController {
     else { return }
     // A pinned column's width is the strip's leading inset, which does not
     // animate (see `slideColumnWidths`).
-    let animated = view.window != nil && !column.isPinned
+    let animated = canSlideColumnWidths && !column.isPinned
     // From where it is on screen: a column still sliding turns back
     // midway, and a share below the floor shows at the floor.
     let start =
@@ -1177,6 +1177,9 @@ extension PaneContainerViewController {
       ?? column.containerView.frame.width
     column.foldTurns += 1
     column.widthSlide += 1
+    // A slide still running no longer owns the column, and will not clear
+    // this when it ends.
+    if !animated { column.isAnimatingWidth = false }
     let turn = column.foldTurns
     let slide = column.widthSlide
     let originX = scrollView.contentView.bounds.origin.x

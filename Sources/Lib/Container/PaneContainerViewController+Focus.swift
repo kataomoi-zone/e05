@@ -409,13 +409,14 @@ extension PaneContainerViewController {
   ///
   /// LIMITATION: a change that takes in a pinned column lands at once. The
   /// strip's leading inset follows the pinned width, and an inset does not
-  /// animate, so the strip would jump while the pinned column slid.
+  /// animate, so the strip would jump while the pinned column slid. A
+  /// change during a hover peek lands at once too (see ``canSlideColumnWidths``).
   func slideColumnWidths(
     _ changes: [(column: ColumnModel, fraction: ColumnWidthFraction)],
     thenScrollTo scrollIndex: Int, mode: ColumnScrollMode
   ) {
     let touchesPinned = changes.contains(where: \.column.isPinned)
-    guard view.window != nil, !touchesPinned else {
+    guard canSlideColumnWidths, !touchesPinned else {
       for change in changes { setWidthFraction(change.fraction, of: change.column) }
       if touchesPinned { applyLeadingInset(in: currentWorkspaceVC) }
       view.layoutSubtreeIfNeeded()
