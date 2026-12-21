@@ -952,10 +952,19 @@ extension PaneContainerViewController {
     prepareSuggestions()
   }
 
+  /// The pane what is chosen in the floating bar opens in; nil opens a
+  /// new column, as does a pane closed while the bar was up (a shell that
+  /// exited). Looked up, since the undo stash keeps a closed pane alive
+  /// for a while.
+  private var floatingURLBarTarget: PaneModel? {
+    guard !floatingURLBarOpensColumn, let pane = floatingURLBarPane else { return nil }
+    return locatePane(id: pane.id)?.pane
+  }
+
   /// Whether the floating bar offers a terminal and a finder pane: it
   /// opens a new column, or is for a blank page, which they can replace.
   private var floatingURLBarOffersNewPanes: Bool {
-    floatingURLBarOpensColumn || floatingURLBarPane?.isBlankBrowser == true
+    floatingURLBarTarget?.isBlankBrowser ?? true
   }
 
   /// Whether what is typed into the floating bar stays out of the
@@ -1010,10 +1019,8 @@ extension PaneContainerViewController {
     entry.onNavigate = { [weak self] input in
       // Enter on an empty field with nothing selected opens nothing.
       guard let self, !input.trimmingCharacters(in: .whitespaces).isEmpty else { return }
-      // A pane closed while the bar was up (a shell that exited) leaves
-      // the typed address a column of its own.
       let opened =
-        if !self.floatingURLBarOpensColumn, let pane = self.floatingURLBarPane {
+        if let pane = self.floatingURLBarTarget {
           self.handleURLBarNavigate(pane: pane, input: input)
         } else {
           self.openTypedInputInNewColumn(input)
@@ -1076,15 +1083,15 @@ extension PaneContainerViewController {
       case "2": address = self.newFinderPaneAddress()
       default: return false
       }
-      if self.floatingURLBarOpensColumn {
-        self.floatingURLBar.dismiss()
-        self.addColumn(address: address, dependencies: self.typedPaneDependencies(for: address))
-      } else if let pane = self.floatingURLBarPane {
-        self.floatingURLBar.dismiss()
+      let target = self.floatingURLBarTarget
+      self.floatingURLBar.dismiss()
+      if let target {
         self.replacePane(
-          pane,
+          target,
           with: self.makePane(
             address: address, dependencies: self.typedPaneDependencies(for: address)))
+      } else {
+        self.addColumn(address: address, dependencies: self.typedPaneDependencies(for: address))
       }
       return true
     }
