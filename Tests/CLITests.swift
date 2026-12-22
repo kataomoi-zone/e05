@@ -140,7 +140,11 @@ private func runCLI(
     let input = Pipe()
     process.standardInput = input
     try process.run()
-    if let stdin { input.fileHandleForWriting.write(Data(stdin.utf8)) }
+    // A CLI that rejects its arguments exits without reading stdin, maybe
+    // before this write: that has to fail as an error, which is ignored,
+    // and not as a SIGPIPE, which would kill the whole test process.
+    _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+    if let stdin { try? input.fileHandleForWriting.write(contentsOf: Data(stdin.utf8)) }
     try input.fileHandleForWriting.close()
 
     // Nothing else in the round trip has a bound of its own — not the
