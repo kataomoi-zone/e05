@@ -179,6 +179,7 @@ private func described(_ request: ControlSocket.Request?) -> String {
   case .notify(let message): "notify \(message)"
   case .agentSession(let agent, let event, let session, let pane, let pid):
     "agent-session \(agent) \(event) \(session) \(pane) \(pid)"
+  case .agentCommand(let line, let pane, let key): "agent-command [\(line)] \(pane) \(key)"
   case .invalid(let message): "invalid \(message)"
   case nil: "<nothing sent>"
   }
@@ -308,6 +309,34 @@ struct CLIAgentHookTests {
         paneID: "pane-1", stdin: hookEvent("SessionEnd"))
       #expect(run.status == 0)
       #expect(described(host.requests.first) == "agent-session claude end s-1 pane-1 4242")
+    }
+  }
+
+  /// The leading space is the user's; only the line end is the shell's.
+  @Test("a command line is forwarded whole, with the key from the line before it")
+  func forwardsCommand() async throws {
+    try await withHost { host, socket in
+      let run = try await runCLI(
+        ["agent-command"], socketPath: socket, paneID: "pane-1",
+        stdin: "k-1\n cage claude --model \"a b\"\n")
+      #expect(run.status == 0)
+      #expect(
+        described(host.requests.first)
+          == "agent-command [ cage claude --model \"a b\"] pane-1 k-1")
+    }
+  }
+
+  @Test("a missing key, command line or pane exits 2 without contacting the host")
+  func badCommandExitsTwo() async throws {
+    for (pane, stdin) in [("pane-1", "k-1\n"), ("pane-1", "\nclaude\n"), (nil, "k-1\nclaude\n")]
+      as [(String?, String)]
+    {
+      try await withHost { host, socket in
+        let run = try await runCLI(
+          ["agent-command"], socketPath: socket, paneID: pane, stdin: stdin)
+        #expect(run.status == 2)
+        #expect(host.requests.isEmpty)
+      }
     }
   }
 

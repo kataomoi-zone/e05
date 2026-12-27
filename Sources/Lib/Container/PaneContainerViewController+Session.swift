@@ -513,16 +513,32 @@ extension PaneContainerViewController {
       return "unsupported agent or session id"
     }
     guard pid > 1, let pid = pid_t(exactly: pid) else { return "invalid pid" }
-    // The undo-close stash too: a closed pane's agent keeps running for
-    // the undo window, and a report missed there would come back stale.
-    let panes = workspaces.flatMap(\.columns).flatMap(\.panes) + recentlyClosed.map(\.pane)
-    let terminal = panes.lazy
-      .compactMap(\.terminalView)
-      .first { $0.agentHookPaneID == paneID }
-    guard let terminal else { return "no pane with id \(paneID)" }
+    guard let terminal = terminal(agentHookPaneID: paneID) else {
+      return "no pane with id \(paneID)"
+    }
     terminal.recordAgentSession(event, session: session, pid: pid)
     scheduleSessionAutosave()
     return nil
+  }
+
+  /// Apply a shell's report of the agent-starting line it is about to run
+  /// (`e05 agent-command`). Returns an error message for the CLI, or nil
+  /// when the report landed.
+  public func recordAgentCommand(line: String, paneID: String, key: String) -> String? {
+    guard let terminal = terminal(agentHookPaneID: paneID) else {
+      return "no pane with id \(paneID)"
+    }
+    return terminal.noteAgentCommandLine(line, key: key) ? nil : "not the key of the pane's shell"
+  }
+
+  /// Looks through the undo-close stash too: a closed pane's agent keeps
+  /// running for the undo window, and a report missed there would come
+  /// back stale.
+  private func terminal(agentHookPaneID paneID: String) -> GhosttyTerminalView? {
+    let panes = workspaces.flatMap(\.columns).flatMap(\.panes) + recentlyClosed.map(\.pane)
+    return panes.lazy
+      .compactMap(\.terminalView)
+      .first { $0.agentHookPaneID == paneID }
   }
 
   /// The state a saved pane reopens from. A start page, which panes no

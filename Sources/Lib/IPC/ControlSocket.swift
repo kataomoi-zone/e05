@@ -22,11 +22,14 @@ public final class ControlSocket: @unchecked Sendable {
     /// A coding agent's lifecycle hook reporting that a session started or
     /// ended in the pane `paneID` names (its `E05_PANE_ID`).
     case agentSession(agent: String, event: String, sessionID: String, paneID: String, pid: Int)
+    /// A pane's shell reporting the line it is about to run, sent only for
+    /// one that mentions an agent. `key` proves the sender is that shell.
+    case agentCommand(line: String, paneID: String, key: String)
     case invalid(message: String)
 
     private enum CodingKeys: String, CodingKey {
       case op, url, id, index, message
-      case agent, event, session, pane, pid
+      case agent, event, session, pane, pid, line, key
     }
 
     public init(from decoder: Decoder) throws {
@@ -86,6 +89,20 @@ public final class ControlSocket: @unchecked Sendable {
         }
         self = .agentSession(
           agent: agent, event: event, sessionID: session, paneID: pane, pid: pid)
+      case "agent-command":
+        guard let line = Self.string(in: container, forKey: .line) else {
+          self = .invalid(message: Self.fieldDiagnostic("line", in: container))
+          return
+        }
+        guard let pane = Self.string(in: container, forKey: .pane) else {
+          self = .invalid(message: Self.fieldDiagnostic("pane", in: container))
+          return
+        }
+        guard let key = Self.string(in: container, forKey: .key) else {
+          self = .invalid(message: Self.fieldDiagnostic("key", in: container))
+          return
+        }
+        self = .agentCommand(line: line, paneID: pane, key: key)
       default:
         self = .invalid(message: "unknown op: \(op)")
       }

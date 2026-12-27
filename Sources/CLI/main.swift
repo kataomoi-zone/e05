@@ -23,6 +23,8 @@ case "notify":
   runNotify(rest)
 case "agent-hook":
   runAgentHook(rest)
+case "agent-command":
+  runAgentCommand()
 case "help", "--help", "-h":
   printUsage(to: FileHandle.standardOutput)
   exit(0)
@@ -124,6 +126,28 @@ func runAgentHook(_ args: [String]) {
       "session": session, "pane": pane, "pid": pid,
     ]),
     prefix: "e05 agent-hook")
+}
+
+/// Relay the line a pane's shell is about to run, from its integration's
+/// preexec hook. The first line of stdin is the key only that shell holds,
+/// the rest is the command line. Not arguments, which every process on the
+/// machine could read.
+func runAgentCommand() {
+  guard let pane = ProcessInfo.processInfo.environment["E05_PANE_ID"], !pane.isEmpty else {
+    errln("e05 agent-command: E05_PANE_ID is not set (not inside an e05 terminal pane)")
+    exit(2)
+  }
+  let input = FileHandle.standardInput.readDataToEndOfFile()
+  let parts = String(decoding: input, as: UTF8.self)
+    .split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
+  let line = parts.count == 2 ? parts[1].trimmingCharacters(in: .newlines) : ""
+  guard let key = parts.first, !key.isEmpty, !line.isEmpty else {
+    errln("e05 agent-command: stdin is not a key line and a command line")
+    exit(2)
+  }
+  exitFromReply(
+    sendRequest(["op": "agent-command", "line": line, "pane": pane, "key": String(key)]),
+    prefix: "e05 agent-command")
 }
 
 /// Bare paths become `file://` URLs so the host can route them through
@@ -308,6 +332,8 @@ func printUsage(to handle: FileHandle) {
       agent-hook <agent> <pid>
                             Relay a coding agent's session hook (event
                             JSON on stdin) so the pane can resume it
+      agent-command         Report the agent-starting line; only the
+                            shell integration has the key it needs
       help                  Show this message
 
     Environment:
@@ -315,7 +341,7 @@ func printUsage(to handle: FileHandle) {
                             (default: derived from the hosting .app
                             bundle's CFBundleIdentifier)
       E05_PANE_ID           Set in each terminal pane; names the pane
-                            for agent-hook
+                            for agent-hook and agent-command
 
     """
   handle.write(Data(text.utf8))

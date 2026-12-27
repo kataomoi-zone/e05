@@ -193,7 +193,7 @@ Programs only report after the terminal has answered the protocol's support quer
 
 Claude Code's working / waiting / done state shows in the sidebar on its own — see [Program status](#program-status-osc-7501) above; nothing here is needed for that.
 
-A pane that was running [Claude Code](https://code.claude.com) when e05 quit can reopen that conversation on the next launch: after the scrollback replay, e05 types `claude --resume <session-id>` at the restored shell's first prompt. Claude Code reports which session runs in which pane through its own hooks, which ship as a plugin in this repository:
+A pane that was running [Claude Code](https://code.claude.com) when e05 quit can reopen that conversation on the next launch: after the scrollback replay, e05 types a command that resumes it at the restored shell's first prompt. Claude Code reports which session runs in which pane through its own hooks, which ship as a plugin in this repository:
 
 ```
 claude plugin marketplace add kataomoi-zone/e05
@@ -202,9 +202,21 @@ claude plugin install e05@e05
 
 (or `/plugin marketplace add kataomoi-zone/e05` and `/plugin install e05@e05` inside Claude Code).
 
-Settings → General → Terminal changes the typed command, with `{session}` standing for the session id: a leading space keeps it out of a shell history that ignores such lines, and a wrapper command or extra flags go around it (` nono run -- claude --resume {session}`).
-
 The hook does nothing outside an e05 terminal pane, and prints nothing. Only a session whose `claude` process is still running at quit is reopened; one you exited, or one Claude Code ran headless from inside another session, is not. The command is typed when the shell reports its directory over OSC 7 at its first prompt, so it needs a shell whose integration does that — zsh, bash, fish and elvish.
+
+#### The command that is typed
+
+In zsh, bash and fish, e05 takes the line you started the agent with and puts `--resume <session-id>` at its end, so a wrapper and flags come back too: `nono run -- claude --model opus` reopens as ` nono run -- claude --model opus --resume <session-id>`. The leading space keeps it out of a shell history that ignores such lines. The line is saved in e05's session file as plain text.
+
+Only a plain command is reused, not one with a prompt (`claude "fix the tests"`), quotes, variables, `&&`, `;` or a pipe, or with a flag such as `--worktree` that starts something new. Nor is one e05 does not see:
+
+- an agent started from a shell inside the pane's shell, or in its place (`exec fish` in `.zshrc`)
+- an alias or function, except a zsh alias without `claude` in its name, which e05 sees expanded
+- in bash, a line `HISTCONTROL` or `HISTIGNORE` keeps out of history, which with `ignoreboth` or `erasedups` includes a repeat of the last command, and any line while `cmdhist` is off
+
+Those use the command in Settings → General → Terminal, with `{session}` standing for the session id. If you run Claude Code in a sandbox, put the sandbox there too (` nono run -- claude --resume {session}`).
+
+While that setting starts with plain `claude`, as the default does, e05 types it only when it can tell that nothing was in front of `claude`. Otherwise the pane stays at its prompt, since the conversation could come back outside its sandbox. elvish does not report the line at all, and always gets the command from the setting: with a sandbox, set it there.
 
 ## Building from source
 

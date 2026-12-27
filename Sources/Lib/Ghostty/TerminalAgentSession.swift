@@ -8,6 +8,15 @@ import Foundation
 public struct TerminalAgentSession: Codable, Sendable, Equatable {
   public enum Agent: String, Sendable {
     case claude
+
+    /// The id is typed into a shell, so only the shape the agent
+    /// generates is accepted.
+    func accepts(sessionID: String) -> Bool {
+      switch self {
+      case .claude:
+        UUID(uuidString: sessionID) != nil
+      }
+    }
   }
 
   /// Kept as the raw name rather than `Agent`: a session.json written by a
@@ -15,16 +24,20 @@ public struct TerminalAgentSession: Codable, Sendable, Equatable {
   /// would fail the whole session, not just this pane's resume.
   public let agent: String
   public let sessionID: String
+  /// The line typed at the pane's prompt that started the agent, as its
+  /// shell reported it. Empty when the shell reports lines but not this
+  /// one, as for an agent started from inside another shell: what it ran
+  /// under is unknown. `nil` when the shell has no such integration.
+  public var commandLine: String?
 
-  /// Rejects anything but a known agent and a UUID: the id is typed into
-  /// the pane's shell on restore, and it arrives from a hook's stdin,
-  /// which any process in the pane can write.
-  public init?(agent: String, sessionID: String) {
-    guard Agent(rawValue: agent) != nil, UUID(uuidString: sessionID) != nil else {
-      return nil
-    }
+  /// Rejects anything but a known agent and an id of its shape: the id is
+  /// typed into the pane's shell on restore, and it arrives from a hook's
+  /// stdin, which any process in the pane can write.
+  public init?(agent: String, sessionID: String, commandLine: String? = nil) {
+    guard Agent(rawValue: agent)?.accepts(sessionID: sessionID) == true else { return nil }
     self.agent = agent
     self.sessionID = sessionID
+    self.commandLine = commandLine
   }
 
   /// Marks where the session id goes in a resume command template.
@@ -43,20 +56,30 @@ public struct TerminalAgentSession: Codable, Sendable, Equatable {
       && !template.unicodeScalars.contains { $0.properties.generalCategory == .control }
   }
 
-  /// The command line that reopens the conversation, built from the
-  /// user's `template`, or from the default when that is not usable.
+  /// The command line that reopens the conversation: the one that started
+  /// it, or, when that cannot be rewritten, the user's `template` or the
+  /// default for Claude Code.
+  ///
+  /// `nil` when all that is left is a guess that would drop a wrapper the
+  /// agent was started under. A bare prompt is better than an agent
+  /// running outside its sandbox.
   ///
   /// Re-checks both fields because a decoded value never went through
   /// `init?` — session.json is a file on disk like any other.
   public func resumeCommand(template: String?) -> String? {
-    guard let kind = Agent(rawValue: agent), UUID(uuidString: sessionID) != nil else {
+    guard let kind = Agent(rawValue: agent), kind.accepts(sessionID: sessionID) else {
       return nil
     }
-    let fallback: String
-    switch kind {
-    case .claude: fallback = Self.defaultClaudeResumeTemplate
+    let parser = TerminalAgentCommandLine(agent: kind)
+    if let commandLine, let resumed = parser.resuming(sessionID, from: commandLine) {
+      return resumed
     }
-    let chosen = template.flatMap { Self.isUsableTemplate($0) ? $0 : nil } ?? fallback
+    guard kind == .claude else { return nil }
+    let chosen =
+      template.flatMap { Self.isUsableTemplate($0) ? $0 : nil } ?? Self.defaultClaudeResumeTemplate
+    guard !parser.isBareAgent(chosen) || commandLine.map(parser.isBareAgent) ?? true else {
+      return nil
+    }
     return chosen.replacingOccurrences(of: Self.sessionPlaceholder, with: sessionID)
   }
 }
@@ -78,6 +101,11 @@ struct TerminalAgentTracker {
   /// (an agent suspended with ^Z while a second one runs).
   private var entries: [Entry] = []
 
+  /// The line that started each agent process. Apart from `entries`: an
+  /// end that lands before the next start, as `/clear` may send them,
+  /// removes the entry while the process goes on.
+  private var commandLines: [pid_t: String] = [:]
+
   /// One process holds one conversation at a time: `/clear` and `/resume`
   /// end the old one and start the new one from the same process, and the
   /// two hooks are separate processes whose replies can land in either
@@ -86,6 +114,11 @@ struct TerminalAgentTracker {
   mutating func record(_ event: Event, session: TerminalAgentSession, pid: pid_t) {
     switch event {
     case .start:
+      // After a ^Z the shell runs `fg`, or `fg %claude`; the process
+      // still is what its first line started.
+      var session = session
+      session.commandLine = commandLines[pid] ?? session.commandLine
+      commandLines[pid] = session.commandLine
       entries.removeAll { $0.pid == pid }
       entries.append(Entry(pid: pid, session: session))
     case .end:
@@ -93,8 +126,15 @@ struct TerminalAgentTracker {
     }
   }
 
+  /// Drops the lines of processes that have exited, so that a new one
+  /// given the same pid is not taken for what the old one was.
+  mutating func forgetExited(parent: (pid_t) -> pid_t?) {
+    commandLines = commandLines.filter { parent($0.key) != nil }
+  }
+
   mutating func reset() {
     entries.removeAll()
+    commandLines.removeAll()
   }
 
   /// The session to reopen: the newest one whose process is still a live

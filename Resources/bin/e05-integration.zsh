@@ -39,6 +39,39 @@ if ! add-zsh-hook precmd _e05_fix_path 2>/dev/null; then
   [[ " ${precmd_functions[*]} " == *" _e05_fix_path "* ]] || precmd_functions+=(_e05_fix_path)
 fi
 
+# The key that proves to e05 that a report comes from this shell and not
+# from a program it runs. Taken before the first prompt and never exported,
+# not even under `allexport`, so nothing started from here can have it.
+if [[ -n "${E05_SHELL_KEY_FILE:-}" ]]; then
+  _e05_shell_key="$(command cat -- "$E05_SHELL_KEY_FILE" 2>/dev/null)"
+  # Not in one step: `allexport` exports on assignment, `+x` or not.
+  typeset -g +x _e05_shell_key
+  command rm -f -- "$E05_SHELL_KEY_FILE" 2>/dev/null
+  unset E05_SHELL_KEY_FILE
+fi
+
+# Tell e05 which line starts a coding agent, so a restored pane can reopen
+# the conversation with the same wrapper and flags. Runs to completion
+# before the command does, so the line is there when the agent's own hook
+# reports in. A pipe rather than a here-string, which zsh writes to a file
+# others can read.
+_e05_report_agent() {
+  emulate -L zsh
+  [[ -n "${_e05_shell_key:-}" && -n "${E05_BIN_DIR:-}" ]] || return 0
+  # $3 is the line with aliases expanded: an alias for a sandboxed agent
+  # has to come back sandboxed.
+  local line="$1"
+  [[ "$line" == *claude* ]] || line="$3"
+  [[ "$line" == *claude* ]] || return 0
+  builtin print -rl -- "$_e05_shell_key" "$line" |
+    "$E05_BIN_DIR/e05" agent-command >/dev/null 2>&1 || :
+}
+if ! add-zsh-hook preexec _e05_report_agent 2>/dev/null; then
+  typeset -ga preexec_functions
+  [[ " ${preexec_functions[*]} " == *" _e05_report_agent "* ]] ||
+    preexec_functions+=(_e05_report_agent)
+fi
+
 # Replay the scrollback e05 captured for this pane at quit.
 #
 # libghostty has no API to write into a surface's screen, so the only

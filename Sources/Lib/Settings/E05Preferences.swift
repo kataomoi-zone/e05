@@ -166,7 +166,8 @@ public struct E05Preferences: Codable, Equatable, Sendable {
   public var restoresTerminalScrollback: Bool { restoreTerminalScrollback ?? true }
 
   /// Command typed into a restored pane to reopen its Claude Code
-  /// conversation, with `{session}` standing for the session id. `nil`
+  /// conversation when the line that started it cannot be reused, with
+  /// `{session}` standing for the session id. `nil`
   /// means ``TerminalAgentSession/defaultClaudeResumeTemplate``. Kept
   /// verbatim, leading space included: a space keeps the command out of
   /// a shell history that ignores such lines, and the rest lets a

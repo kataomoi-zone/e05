@@ -36,6 +36,27 @@ function _e05_fix_path --on-event fish_prompt
     set -gx PATH $E05_BIN_DIR $kept
 end
 
+# The key that proves to e05 that a report comes from this shell and not
+# from a program it runs. Taken before the first prompt and never exported,
+# so nothing started from here can have it.
+if test -n "$E05_SHELL_KEY_FILE"
+    set -gu _e05_shell_key (command cat -- "$E05_SHELL_KEY_FILE" 2>/dev/null)
+    command rm -f -- "$E05_SHELL_KEY_FILE" 2>/dev/null
+    set -e E05_SHELL_KEY_FILE
+end
+
+# Tell e05 which line starts a coding agent, so a restored pane can reopen
+# the conversation with the same wrapper and flags. Runs to completion
+# before the command does, so the line is there when the agent's own hook
+# reports in.
+function _e05_report_agent --on-event fish_preexec
+    test -n "$_e05_shell_key" -a -n "$E05_BIN_DIR"; or return 0
+    string match -qr claude -- "$argv[1]"; or return 0
+    printf '%s\n' "$_e05_shell_key" "$argv[1]" |
+        "$E05_BIN_DIR/e05" agent-command >/dev/null 2>&1
+    return 0
+end
+
 # Replay the scrollback e05 captured for this pane at quit.
 #
 # libghostty has no API to write into a surface's screen, so the only

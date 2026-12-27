@@ -570,6 +570,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return ControlSocket.Response(ok: false, error: error)
       }
       return ControlSocket.Response(ok: true)
+    case .agentCommand(let line, let paneID, let key):
+      if let error = container.recordAgentCommand(line: line, paneID: paneID, key: key) {
+        return ControlSocket.Response(ok: false, error: error)
+      }
+      return ControlSocket.Response(ok: true)
     case .invalid(let message):
       return ControlSocket.Response(ok: false, error: message)
     }

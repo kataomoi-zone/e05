@@ -386,6 +386,8 @@ public final class PaneContainerViewController: NSViewController {
     // that actually loaded — see ``ScrollbackStore/pruneOrphans(against:)``
     // for why nil deletes nothing.
     ScrollbackStore.default.pruneOrphans(against: restored)
+    // Keys no shell took before the last quit. Before any pane has one.
+    try? FileManager.default.removeItem(at: TerminalShellKey.defaultDirectory)
     if let session = restored {
       initiallyPinned = session.sidebarPinned
       initiallyCollapsedIds = session.collapsedIds ?? []

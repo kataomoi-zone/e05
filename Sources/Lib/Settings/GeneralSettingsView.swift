@@ -363,10 +363,11 @@ struct GeneralSettingsView: View {
           }
           Text(
             """
-            Typed into a restored pane that was running Claude Code; {session} becomes the \
-            session id. A leading space keeps it out of a shell history that ignores such \
-            lines (zsh's HIST_IGNORE_SPACE, bash's ignorespace); a wrapper command can go in \
-            front.
+            A restored pane reopens Claude Code with the line it was started with. This is \
+            typed instead when that line cannot be reused (it had a prompt, say); {session} \
+            becomes the session id. If you run Claude Code in a sandbox, put the sandbox in \
+            front here too. A leading space keeps the command out of a shell history that \
+            ignores such lines (zsh's HIST_IGNORE_SPACE, bash's ignorespace).
             """
           )
           .font(.caption)

@@ -704,6 +704,127 @@ run_hook 'a CLI that cannot run still exits 0' 'none exit=0' \
   E05_BIN_DIR="$HOOK_DIR" E05_PANE_ID=p1
 chmod +x "$HOOK_DIR/e05"
 
+# The line an agent is started with, typed at a real interactive shell. The
+# key must reach the CLI and nothing else: a program that has it can choose
+# what e05 types on the next launch.
+echo "== agent command report =="
+
+REPORT_DIR="$TMP/report bin"
+mkdir -p "$REPORT_DIR"
+cat > "$REPORT_DIR/e05" <<'STUB'
+#!/bin/sh
+{ printf '%s' "$1"; while IFS= read -r l; do printf ' [%s]' "$l"; done; echo; } >> "$REPORT_OUT"
+STUB
+# Stands in for the agent, and says what a program started here can see.
+cat > "$REPORT_DIR/claude" <<'STUB'
+#!/bin/sh
+if env | grep -q 'sekret\|E05_SHELL_KEY_FILE'; then echo LEAKED; else echo ran; fi >> "$REPORT_OUT"
+STUB
+chmod +x "$REPORT_DIR/e05" "$REPORT_DIR/claude"
+export REPORT_OUT="$TMP/report.out"
+export GHOSTTY_BASH="$REPO/Resources/ghostty/shell-integration/bash"
+
+# run_report <label> <expected> <shell command...> < lines typed at the prompt
+run_report() {
+  local label="$1" want="$2" left=gone
+  shift 2
+  rm -f "$REPORT_OUT"
+  echo sekret > "$TMP/shell key"
+  PATH="$REPORT_DIR:$PATH" E05_BIN_DIR="$REPORT_DIR" E05_SHELL_KEY_FILE="$TMP/shell key" \
+    HISTFILE="$TMP/report.hist" "$@" > /dev/null 2>&1 || true
+  [ ! -e "$TMP/shell key" ] || left=left
+  check "report: $label" "$want|key file gone" \
+    "$(paste -sd '|' "$REPORT_OUT" 2>/dev/null)|key file $left"
+}
+
+cat > "$TMP/report.bashrc" <<'EOF'
+cage() { "$@"; }
+if ((BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4))); then
+  . "$GHOSTTY_BASH/bash-preexec.sh"
+  # It runs no hooks while stdout is not a terminal, unless this is set.
+  __bp_delay_install=1
+fi
+set -a
+. "$INTEG/e05-integration.bash"
+set +a
+EOF
+report_bash() {
+  run_report "bash $1" "$2" "$BASH" --noprofile --rcfile "$TMP/report.bashrc" -i
+}
+report_bash 'sends the line, and the key to nothing else' \
+  'agent-command [sekret] [cage claude "a b"]|ran' <<'EOF'
+cage claude "a b"
+echo other
+EOF
+report_bash 'sends a repeat that ignoredups keeps out of history' \
+  'agent-command [sekret] [claude]|ran|agent-command [sekret] [claude]|ran' <<'EOF'
+HISTCONTROL=ignoredups
+claude
+claude
+EOF
+# The older line is still the last one in history when the hidden one runs.
+report_bash 'sends nothing for a line ignorespace hides' \
+  'agent-command [sekret] [claude old]|ran|ran' <<'EOF'
+HISTCONTROL=ignorespace
+claude old
+ cage claude
+EOF
+report_bash 'sends nothing for a line HISTIGNORE hides' \
+  'agent-command [sekret] [claude old]|ran|ran' <<'EOF'
+HISTIGNORE='cage*'
+claude old
+cage claude
+EOF
+# Reading the file again after another pane wrote to it gives the older line
+# a new number.
+echo "PROMPT_COMMAND='history -a; history -n;'" > "$TMP/sync.bashrc"
+cat "$TMP/report.bashrc" >> "$TMP/sync.bashrc"
+run_report 'bash sends nothing for a hidden line after a history sync' \
+  'agent-command [sekret] [claude old; echo ls >> "$HISTFILE"]|ran|ran' \
+  "$BASH" --noprofile --rcfile "$TMP/sync.bashrc" -i <<'EOF'
+HISTCONTROL=ignorespace
+claude old; echo ls >> "$HISTFILE"
+ cage claude
+EOF
+report_bash 'sends nothing for a continued line without cmdhist' 'ran' <<'EOF'
+shopt -u cmdhist
+cage \
+claude
+EOF
+
+cat > "$TMP/report.zsh" <<'EOF'
+cage() { "$@" }
+alias cc='cage claude'
+setopt allexport
+source "$INTEG/e05-integration.zsh"
+unsetopt allexport
+EOF
+export REPORT_ZSH="$TMP/report.zsh"
+run_report 'zsh sends the line, leading space included, and the key to nothing else' \
+  'agent-command [sekret] [ cage claude "a b"]|ran' zsh -f -i <<'EOF'
+source "$REPORT_ZSH"
+setopt hist_ignore_space
+ cage claude "a b"
+echo other
+EOF
+run_report 'zsh sends what an alias stands for' \
+  'agent-command [sekret] [cage claude --model x]|ran' zsh -f -i <<'EOF'
+source "$REPORT_ZSH"
+cc --model x
+EOF
+
+if command -v fish > /dev/null; then
+  cat > "$TMP/report.fish" <<'EOF'
+source "$INTEG/e05-integration.fish"
+emit fish_preexec 'cage claude "a b"'
+claude
+emit fish_preexec 'echo other'
+EOF
+  run_report 'fish sends the line, and the key to nothing else' \
+    'agent-command [sekret] [cage claude "a b"]|ran' \
+    fish --no-config "$TMP/report.fish"
+fi
+
 if [ -n "$skipped_shells" ]; then
   printf '\n%d passed, %d failed, SKIPPED: %s\n' "$pass" "$fail" "$skipped_shells"
 else

@@ -464,7 +464,9 @@ struct SessionStateTests {
   @Test("terminal agent session round-trips and is omitted when unset")
   func terminalAgentSessionRoundTrip() throws {
     let agent = try #require(
-      TerminalAgentSession(agent: "claude", sessionID: "11111111-1111-4111-8111-111111111111"))
+      TerminalAgentSession(
+        agent: "claude", sessionID: "11111111-1111-4111-8111-111111111111",
+        commandLine: "cage claude"))
     let session = SessionState(
       workspaces: [
         SessionState.WorkspaceState(

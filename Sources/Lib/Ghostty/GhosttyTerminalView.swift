@@ -95,6 +95,14 @@ public final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClien
   /// Agent sessions this pane's shell has started, for session save.
   private var agentTracker = TerminalAgentTracker()
 
+  /// The agent-starting line this pane's shell is running, from its
+  /// integration's report until the command finishes.
+  private var agentCommandLine: String?
+
+  /// Tells this pane's shell from the programs it runs, for the reports
+  /// of `agentCommandLine`.
+  private var shellKey: TerminalShellKey?
+
   /// Command typed into the shell at its first prompt — the agent
   /// conversation a restored pane was running. Consumed once.
   private var pendingStartupCommand: String?
@@ -254,6 +262,11 @@ public final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClien
       for pointer in envStrings { free(pointer) }
     }
     var envPairs = [("E05_PANE_ID", agentHookPaneID)]
+    shellKey?.discard()
+    shellKey = TerminalShellKey(directory: TerminalShellKey.defaultDirectory)
+    if let shellKey {
+      envPairs.append(("E05_SHELL_KEY_FILE", shellKey.file.path))
+    }
     if let path = restoreScrollbackPath {
       envPairs.append(("E05_RESTORE_SCROLLBACK_FILE", path))
     }
@@ -266,6 +279,7 @@ public final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClien
     }
     // A new surface is a new shell: whatever the previous one ran is gone.
     agentTracker.reset()
+    agentCommandLine = nil
 
     // The pointers only need to outlive `ghostty_surface_new`, which
     // copies the config during init — same contract as the cwd string.
@@ -299,6 +313,7 @@ public final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClien
     ghostty_surface_set_focus(s, false)
     ghostty_surface_free(s)
     surface = nil
+    shellKey?.discard()
   }
 
   /// Explicitly release a detached surface (e.g. undo close timeout).
@@ -312,8 +327,20 @@ public final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClien
   func recordAgentSession(
     _ event: TerminalAgentTracker.Event, session: TerminalAgentSession, pid: pid_t
   ) {
+    var session = session
+    // Without a key there is no telling what the shell can report.
+    let shellReports = shellKey?.isHeldByShell ?? true
+    session.commandLine = agentCommandLine ?? (shellReports ? "" : nil)
     agentTracker.record(event, session: session, pid: pid)
     restoredAgentSession = nil
+  }
+
+  /// The pane's shell is about to run `line`, which mentions an agent.
+  /// Returns false when `key` is not the shell's.
+  func noteAgentCommandLine(_ line: String, key: String) -> Bool {
+    guard shellKey?.accepts(key) == true else { return false }
+    agentCommandLine = line
+    return true
   }
 
   /// The agent conversation to reopen if this pane is restored: one whose
@@ -332,6 +359,10 @@ public final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClien
     progressReport = nil
     updateProgramStatus("command finished") { $0.commandFinished() }
     refreshProgressBar()
+    // Not the line of whatever runs next: an agent started from a nested
+    // shell reports a session but no line.
+    agentCommandLine = nil
+    agentTracker.forgetExited(parent: TerminalAgentTracker.parentPID)
     guard pendingStartupCommand == nil else { return }
     restoredAgentSession = nil
   }
@@ -428,8 +459,12 @@ public final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClien
   /// Sent as a `text:` binding (a raw pty write), not a paste — a
   /// bracketed paste would sit in the line editor instead of running.
   func sendPendingStartupCommand() {
+    shellKey?.promptReached()
     guard let command = pendingStartupCommand, let surface else { return }
     pendingStartupCommand = nil
+    // The shell reports this line too, except bash when its history
+    // ignores lines that start with a space.
+    agentCommandLine = command
     let action = Self.textAction(typing: command)
     action.withCString { ptr in
       _ = ghostty_surface_binding_action(surface, ptr, UInt(action.utf8.count))
