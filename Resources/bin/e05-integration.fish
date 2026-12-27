@@ -51,7 +51,7 @@ end
 # reports in.
 function _e05_report_agent --on-event fish_preexec
     test -n "$_e05_shell_key" -a -n "$E05_BIN_DIR"; or return 0
-    string match -qr claude -- "$argv[1]"; or return 0
+    string match -qr 'claude|freehand' -- "$argv[1]"; or return 0
     printf '%s\n' "$_e05_shell_key" "$argv[1]" |
         "$E05_BIN_DIR/e05" agent-command >/dev/null 2>&1
     return 0

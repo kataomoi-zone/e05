@@ -35,6 +35,9 @@ struct TerminalAgentCommandLine {
         "--no-session-persistence", "--print", "-p", "--session-id", "--teleport", "--tmux",
         "--worktree", "-w",
       ]
+    case .freehand:
+      valueFlags = ["--api-base", "--api-key-env", "--effort", "--model", "--provider"]
+      refusedFlags = ["--fork", "--fork-session", "--json", "--print", "-p"]
     }
   }
 

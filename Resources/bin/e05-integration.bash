@@ -72,7 +72,7 @@ _e05_report_agent() {
   fi
   entry="${entry#*[[:digit:]][* ] }"
   case "$entry" in
-    *claude*) ;;
+    *claude* | *freehand*) ;;
     *) return 0 ;;
   esac
   printf '%s\n' "$_e05_shell_key" "$entry" |

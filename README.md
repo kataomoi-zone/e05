@@ -149,7 +149,7 @@ e05 open <url-or-path>          # Open URL as a browser column, dir as a finder 
 e05 action <action-id>          # Run any command-palette action by id
 e05 switch-workspace <index>    # Switch to workspace at zero-based index
 e05 notify <message>            # Surface a toast in the running app
-e05 agent-hook <agent> <pid>    # Relay a coding agent's session hook (used by the Claude Code plugin below)
+e05 agent-hook <agent> <pid>    # Relay a coding agent's session hook (used by the agent hooks below)
 ```
 
 Inside terminal panes the bundled `open` shim is prepended to `PATH`, so shell-typed `open .` / `open https://...` becomes a new finder / browser column. `open -a App` / `open file.pdf` etc. fall through to the system `/usr/bin/open` and keep their stock Launch Services behaviour.
@@ -217,6 +217,22 @@ Only a plain command is reused, not one with a prompt (`claude "fix the tests"`)
 Those use the command in Settings → General → Terminal, with `{session}` standing for the session id. If you run Claude Code in a sandbox, put the sandbox there too (` nono run -- claude --resume {session}`).
 
 While that setting starts with plain `claude`, as the default does, e05 types it only when it can tell that nothing was in front of `claude`. Otherwise the pane stays at its prompt, since the conversation could come back outside its sandbox. elvish does not report the line at all, and always gets the command from the setting: with a sandbox, set it there.
+
+### freehand
+
+[freehand](https://github.com/microsoft/FreeHand) conversations reopen the same way, from the line they were started with. freehand has no plugins, so add its hook to `~/.freehand/config.json` yourself:
+
+```json
+{
+  "hooks": {
+    "on_session_start": [
+      "[ -n \"$E05_BIN_DIR\" ] && [ -n \"$E05_PANE_ID\" ] && \"$E05_BIN_DIR/e05\" agent-hook freehand \"$PPID\" >/dev/null 2>&1 || true"
+    ]
+  }
+}
+```
+
+There is no setting to fall back on: when the line cannot be reused, the pane stays at its prompt.
 
 ## Building from source
 

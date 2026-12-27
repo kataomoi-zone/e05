@@ -95,6 +95,7 @@ func runNotify(_ args: [String]) {
 /// (the hook command passes `$PPID`), and the pane comes from the
 /// `E05_PANE_ID` the agent inherited from the pane's shell. Only session
 /// start and end are forwarded; any other event is a misconfigured hook.
+/// Claude Code and freehand name the same two fields differently.
 func runAgentHook(_ args: [String]) {
   guard args.count == 2, let pid = Int(args[1]), pid > 0 else {
     errln("e05 agent-hook: usage: e05 agent-hook <agent> <pid>  (event JSON on stdin)")
@@ -106,15 +107,15 @@ func runAgentHook(_ args: [String]) {
   }
   let input = FileHandle.standardInput.readDataToEndOfFile()
   guard let json = try? JSONSerialization.jsonObject(with: input) as? [String: Any],
-    let name = json["hook_event_name"] as? String,
-    let session = json["session_id"] as? String
+    let name = (json["hook_event_name"] ?? json["event"]) as? String,
+    let session = (json["session_id"] ?? json["session"]) as? String
   else {
-    errln("e05 agent-hook: stdin is not a hook event with hook_event_name and session_id")
+    errln("e05 agent-hook: stdin is not a hook event that names its event and session")
     exit(2)
   }
   let event: String
   switch name {
-  case "SessionStart": event = "start"
+  case "SessionStart", "on_session_start": event = "start"
   case "SessionEnd": event = "end"
   default:
     errln("e05 agent-hook: unsupported event '\(name)'")

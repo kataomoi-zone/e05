@@ -312,6 +312,17 @@ struct CLIAgentHookTests {
     }
   }
 
+  @Test("freehand's session start is forwarded as start")
+  func forwardsFreehandStart() async throws {
+    try await withHost { host, socket in
+      let run = try await runCLI(
+        ["agent-hook", "freehand", "4242"], socketPath: socket, paneID: "pane-1",
+        stdin: #"{"event":"on_session_start","session":"s-1","cwd":"/tmp"}"#)
+      #expect(run.status == 0)
+      #expect(described(host.requests.first) == "agent-session freehand start s-1 pane-1 4242")
+    }
+  }
+
   /// The leading space is the user's; only the line end is the shell's.
   @Test("a command line is forwarded whole, with the key from the line before it")
   func forwardsCommand() async throws {

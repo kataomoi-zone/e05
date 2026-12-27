@@ -5,6 +5,7 @@ import Testing
 @testable import E05Lib
 
 private let claudeID = "11111111-1111-4111-8111-111111111111"
+private let freehandID = "20261225-115827-07b65a"
 
 @Suite("Terminal agent command line")
 struct TerminalAgentCommandLineTests {
@@ -94,6 +95,20 @@ struct TerminalAgentResumeTests {
   @Test("a shell that reports no lines gets the default")
   func noIntegrationUsesDefault() {
     #expect(claude(nil).resumeCommand(template: nil) == "claude --resume \(claudeID)")
+  }
+
+  @Test("freehand accepts its own id shape and resumes only from its own line")
+  func freehand() throws {
+    #expect(TerminalAgentSession(agent: "freehand", sessionID: claudeID) == nil)
+    #expect(TerminalAgentSession(agent: "freehand", sessionID: "\(freehandID); ls") == nil)
+    #expect(TerminalAgentSession(agent: "claude", sessionID: freehandID) == nil)
+
+    var session = try #require(TerminalAgentSession(agent: "freehand", sessionID: freehandID))
+    #expect(session.resumeCommand(template: "claude --resume {session}") == nil)
+    session.commandLine = "cage freehand --effort high -c"
+    #expect(
+      session.resumeCommand(template: nil)
+        == " cage freehand --effort high --resume \(freehandID)")
   }
 
   /// `/clear` after a ^Z and `fg`, when the shell's line is `fg`, or `fg

@@ -7,7 +7,7 @@ import Foundation
 /// bare prompt where it was.
 public struct TerminalAgentSession: Codable, Sendable, Equatable {
   public enum Agent: String, Sendable {
-    case claude
+    case claude, freehand
 
     /// The id is typed into a shell, so only the shape the agent
     /// generates is accepted.
@@ -15,6 +15,8 @@ public struct TerminalAgentSession: Codable, Sendable, Equatable {
       switch self {
       case .claude:
         UUID(uuidString: sessionID) != nil
+      case .freehand:
+        sessionID.wholeMatch(of: /[0-9]{8}-[0-9]{6}-[0-9a-f]{6}/) != nil
       }
     }
   }

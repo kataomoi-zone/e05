@@ -61,8 +61,8 @@ _e05_report_agent() {
   # $3 is the line with aliases expanded: an alias for a sandboxed agent
   # has to come back sandboxed.
   local line="$1"
-  [[ "$line" == *claude* ]] || line="$3"
-  [[ "$line" == *claude* ]] || return 0
+  [[ "$line" == *(claude|freehand)* ]] || line="$3"
+  [[ "$line" == *(claude|freehand)* ]] || return 0
   builtin print -rl -- "$_e05_shell_key" "$line" |
     "$E05_BIN_DIR/e05" agent-command >/dev/null 2>&1 || :
 }
