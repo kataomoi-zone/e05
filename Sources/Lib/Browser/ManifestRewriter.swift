@@ -572,14 +572,10 @@ enum ManifestRewriter {
 
     // Before stripping `key`, compute the Chrome-style extension ID
     // it would have produced and save it next to the manifest as
-    // `_e05_caller_origin`. Native messaging hosts (1Password
-    // Browser Helper, Bitwarden Desktop, …) authenticate the caller
-    // by chrome-extension://<id>/ and fail with
-    // `BrowserVerificationFailed: UnknownBrowser` when handed a
-    // beta-channel `allowed_origins[0]` instead of the production
-    // ID derived from `key`. Saving the derived ID lets the
-    // controller hand the host the correct origin even though the
-    // ID is no longer present in the manifest WebKit sees.
+    // `_e05_caller_origin`. A native messaging host's manifest lists
+    // its callers by chrome-extension://<id>/. Saving the derived ID
+    // lets the controller check the extension against that list even
+    // though the ID is no longer present in the manifest WebKit sees.
     if let keyB64 = manifest["key"] as? String,
       let extID = Self.chromeExtensionID(fromBase64DERKey: keyB64)
     {

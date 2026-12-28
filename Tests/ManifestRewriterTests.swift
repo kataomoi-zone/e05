@@ -217,9 +217,6 @@ struct BackgroundShimTests {
 @Suite("ExtensionController.nativeCallerOrigin")
 struct NativeCallerOriginTests {
   private let storeID = "aeblfdkhhhdcdjpifhhbdiojplfjncoa"
-  private let manifest = NativeMessagingManifest(
-    name: "host", path: "/host", type: "stdio", description: nil,
-    allowedOrigins: ["chrome-extension://otherchannel/"], allowedExtensions: nil)
 
   private func withExtensionDir(_ name: String, _ body: (URL) throws -> Void) throws {
     let root = FileManager.default.temporaryDirectory
@@ -234,7 +231,7 @@ struct NativeCallerOriginTests {
   func storePackageWithoutKey() throws {
     try withExtensionDir(storeID) { dir in
       #expect(
-        ExtensionController.nativeCallerOrigin(extensionDirectory: dir, manifest: manifest)
+        ExtensionController.nativeCallerOrigin(extensionDirectory: dir)
           == "chrome-extension://\(storeID)/")
     }
   }
@@ -245,7 +242,7 @@ struct NativeCallerOriginTests {
       try Data("chrome-extension://fromkey/\n".utf8)
         .write(to: dir.appendingPathComponent("_e05_caller_origin"))
       #expect(
-        ExtensionController.nativeCallerOrigin(extensionDirectory: dir, manifest: manifest)
+        ExtensionController.nativeCallerOrigin(extensionDirectory: dir)
           == "chrome-extension://fromkey/")
     }
   }
@@ -256,34 +253,63 @@ struct NativeCallerOriginTests {
       try Data("chrome-extension://someoneelse/".utf8)
         .write(to: dir.appendingPathComponent("_e05_caller_origin"))
       #expect(
-        ExtensionController.nativeCallerOrigin(extensionDirectory: dir, manifest: manifest)
+        ExtensionController.nativeCallerOrigin(extensionDirectory: dir)
           == "chrome-extension://\(storeID)/")
     }
   }
 
-  @Test("a Firefox-style host is given its add-on ID only when the caller is unknown")
-  func firefoxHost() throws {
-    let firefox = NativeMessagingManifest(
-      name: "host", path: "/host", type: "stdio", description: nil,
-      allowedOrigins: nil, allowedExtensions: ["addon@example.com"])
-    try withExtensionDir(storeID) { dir in
-      #expect(
-        ExtensionController.nativeCallerOrigin(extensionDirectory: dir, manifest: firefox)
-          == "chrome-extension://\(storeID)/")
-    }
+  @Test("an unpacked extension whose manifest kept its key is named by it")
+  func keyInManifest() throws {
     try withExtensionDir("my-extension") { dir in
+      try Data(#"{"manifest_version":2,"key":"AAAA"}"#.utf8)
+        .write(to: dir.appendingPathComponent("manifest.json"))
+      let id = try #require(ManifestRewriter.chromeExtensionID(fromBase64DERKey: "AAAA"))
       #expect(
-        ExtensionController.nativeCallerOrigin(extensionDirectory: dir, manifest: firefox)
-          == "addon@example.com")
+        ExtensionController.nativeCallerOrigin(extensionDirectory: dir)
+          == "chrome-extension://\(id)/")
     }
   }
 
-  @Test("an unpacked extension falls back to the host's first allowed origin")
+  @Test("an unpacked extension without a key has no origin")
   func unpacked() throws {
     try withExtensionDir("my-extension") { dir in
-      #expect(
-        ExtensionController.nativeCallerOrigin(extensionDirectory: dir, manifest: manifest)
-          == "chrome-extension://otherchannel/")
+      #expect(ExtensionController.nativeCallerOrigin(extensionDirectory: dir) == nil)
     }
+  }
+}
+
+@Suite("NativeMessagingHostRegistry")
+struct NativeMessagingHostRegistryTests {
+  @Test("a host is open only to the origins its manifest lists")
+  func allows() {
+    let manifest = NativeMessagingManifest(
+      name: "host", path: "/host", type: "stdio", description: nil,
+      allowedOrigins: ["chrome-extension://listed/"])
+    #expect(manifest.allows(callerOrigin: "chrome-extension://listed/"))
+    #expect(!manifest.allows(callerOrigin: "chrome-extension://other/"))
+    let unlisted = NativeMessagingManifest(
+      name: "host", path: "/host", type: "stdio", description: nil, allowedOrigins: nil)
+    #expect(!unlisted.allows(callerOrigin: "chrome-extension://listed/"))
+  }
+
+  @Test("each browser's manifest is found, in lookup order")
+  func manifests() throws {
+    let root = FileManager.default.temporaryDirectory
+      .appendingPathComponent("native-hosts-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let roots = try ["a", "missing", "b", "socket"].map { name in
+      let dir = root.appendingPathComponent(name)
+      try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+      if name != "missing" {
+        let type = name == "socket" ? "socket" : "stdio"
+        try Data(#"{"name":"host","path":"/\#(name)","type":"\#(type)"}"#.utf8)
+          .write(to: dir.appendingPathComponent("host.json"))
+      }
+      return dir.path
+    }
+    let found = NativeMessagingHostRegistry.manifests(forHost: "host", in: roots)
+    #expect(found.map(\.path) == ["/a", "/b"])
+    let missing = roots[1]
+    #expect(NativeMessagingHostRegistry.manifests(forHost: "../a/host", in: [missing]).isEmpty)
   }
 }

@@ -59,24 +59,29 @@ public final class ExtensionController {
   /// The caller a native messaging host is told it is talking to.
   /// 1Password's helper only answers its published extension ID.
   /// A store install is named by the directory it was unpacked into,
-  /// ahead of the `_e05_caller_origin` the rewriter derives from the
-  /// manifest's `key`: a package could ship that file itself and pass
-  /// for another extension. The first caller the host's manifest lists is
-  /// a last resort, as it may belong to another channel of the extension.
-  nonisolated static func nativeCallerOrigin(
-    extensionDirectory: URL?, manifest: NativeMessagingManifest
-  ) -> String? {
-    if let dir = extensionDirectory {
-      if isChromeWebStoreID(dir.lastPathComponent) {
-        return "chrome-extension://\(dir.lastPathComponent)/"
-      }
-      let saved = try? String(
-        contentsOf: dir.appendingPathComponent("_e05_caller_origin"), encoding: .utf8)
-      if let origin = saved?.trimmingCharacters(in: .whitespacesAndNewlines), !origin.isEmpty {
-        return origin
-      }
+  /// ahead of what the package says of itself, which could pass it off
+  /// as another extension. Any other is named by its manifest's `key`, or
+  /// by the `_e05_caller_origin` the rewriter leaves when it takes the
+  /// `key` out. Nil for one without a `key`, which has no ID a host could
+  /// have listed.
+  ///
+  /// LIMITATION: nil for a ZIP too, as WebKit loads it packed and its
+  /// manifest is not read here. Unpacking it gives it its ID.
+  nonisolated static func nativeCallerOrigin(extensionDirectory dir: URL) -> String? {
+    if isChromeWebStoreID(dir.lastPathComponent) {
+      return "chrome-extension://\(dir.lastPathComponent)/"
     }
-    return manifest.allowedOrigins?.first ?? manifest.allowedExtensions?.first
+    if let data = try? Data(contentsOf: dir.appendingPathComponent("manifest.json")),
+      let manifest = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+      let key = manifest["key"] as? String,
+      let id = ManifestRewriter.chromeExtensionID(fromBase64DERKey: key)
+    {
+      return "chrome-extension://\(id)/"
+    }
+    let saved = try? String(
+      contentsOf: dir.appendingPathComponent("_e05_caller_origin"), encoding: .utf8)
+    let origin = saved?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    return origin.isEmpty ? nil : origin
   }
 
   /// Remove the unpacked Chrome Web Store extension whose directory
@@ -1053,6 +1058,7 @@ public final class ExtensionController {
     case bundleInvalid = 6
     case nativeHostNotFound = 12
     case nativeHostLaunchFailed = 13
+    case nativeHostForbidden = 14
   }
 
   /// Chrome version pinned for the Chrome Web Store update endpoint.
@@ -2647,9 +2653,8 @@ private final class DelegateProxy: NSObject, WKWebExtensionControllerDelegate {
       → host=\(appId, privacy: .public)
       """
     )
-    guard !appId.isEmpty,
-      let manifest = NativeMessagingHostRegistry.manifest(forHost: appId)
-    else {
+    let manifests = NativeMessagingHostRegistry.manifests(forHost: appId)
+    guard !manifests.isEmpty else {
       completionHandler(
         NSError(
           domain: ExtensionController.errorDomain,
@@ -2667,8 +2672,26 @@ private final class DelegateProxy: NSObject, WKWebExtensionControllerDelegate {
     // it is talking to. Bitwarden Desktop refuses to negotiate the
     // encryption handshake without this — it routes per-extension keys
     // by origin.
-    let callerOrigin = ExtensionController.nativeCallerOrigin(
-      extensionDirectory: controller?.extensionDirectory(for: context), manifest: manifest)
+    let callerOrigin = controller?.extensionDirectory(for: context)
+      .flatMap(ExtensionController.nativeCallerOrigin)
+    guard let callerOrigin,
+      let manifest = manifests.first(where: { $0.allows(callerOrigin: callerOrigin) })
+    else {
+      let caller = callerOrigin ?? "an extension without an ID"
+      logger.error(
+        "Native host '\(appId, privacy: .public)' does not allow \(caller, privacy: .public)")
+      completionHandler(
+        NSError(
+          domain: ExtensionController.errorDomain,
+          code: ExtensionController.ErrorCode.nativeHostForbidden.rawValue,
+          userInfo: [
+            NSLocalizedDescriptionKey:
+              "Native messaging host '\(appId)' does not allow \(caller)."
+          ]
+        )
+      )
+      return
+    }
     let key = ObjectIdentifier(port)
     let cid = ObjectIdentifier(context)
     // Collapse duplicate (context, manifestPath) connections. WebKit

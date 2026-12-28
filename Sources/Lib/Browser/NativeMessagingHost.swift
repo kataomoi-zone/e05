@@ -4,70 +4,73 @@ import os
 
 private let logger = Logger(subsystem: LogSubsystem.app, category: "NativeMessaging")
 
-/// Layout of a Chrome / Firefox / Edge native messaging host manifest.
+/// Layout of a Chrome / Edge / Brave native messaging host manifest.
 /// Each browser drops a JSON file under
 /// `~/Library/Application Support/<vendor>/NativeMessagingHosts/<host name>.json`
 /// describing the binary that should be launched when an extension calls
-/// `chrome.runtime.connectNative(<host name>)`. The two list shapes
-/// (`allowed_origins` for Chromium, `allowed_extensions` for Firefox)
-/// gate which extensions are authorised to talk to the host.
+/// `chrome.runtime.connectNative(<host name>)`. `allowed_origins` lists
+/// the extensions that may talk to the host, and the browser is what
+/// holds them to it: a host need not check its caller again.
 struct NativeMessagingManifest: Decodable {
   let name: String
   let path: String
   let type: String
   let description: String?
   let allowedOrigins: [String]?
-  let allowedExtensions: [String]?
 
   enum CodingKeys: String, CodingKey {
     case name, path, type, description
     case allowedOrigins = "allowed_origins"
-    case allowedExtensions = "allowed_extensions"
+  }
+
+  func allows(callerOrigin: String) -> Bool {
+    allowedOrigins?.contains(callerOrigin) ?? false
   }
 }
 
 /// Resolves native messaging host manifests for a given host name.
-/// Walks the per-user manifest roots that Chrome / Firefox / Edge / Brave
-/// share by convention; the first matching `stdio` manifest wins, with
-/// per-user paths taking precedence over system-wide ones because that
-/// matches the lookup order browsers themselves use.
+/// Walks the manifest roots that Chrome / Edge / Brave share by
+/// convention, per-user paths ahead of system-wide ones because that
+/// matches the lookup order browsers themselves use. Firefox's are left
+/// out: they name callers by add-on ID, which no extension here has.
 enum NativeMessagingHostRegistry {
   /// Manifest search roots ordered per-user first, then system-wide.
   /// Bitwarden Desktop installs into the per-user paths only; the
   /// system-wide entries cover enterprise / managed deployments that
   /// drop manifests under `/Library`.
-  private static let searchRoots: [String] = [
+  static let searchRoots: [String] = [
     "~/Library/Application Support/Google/Chrome/NativeMessagingHosts",
-    "~/Library/Application Support/Mozilla/NativeMessagingHosts",
     "~/Library/Application Support/Microsoft Edge/NativeMessagingHosts",
     "~/Library/Application Support/BraveSoftware/Brave-Browser/NativeMessagingHosts",
     "/Library/Application Support/Google/Chrome/NativeMessagingHosts",
-    "/Library/Application Support/Mozilla/NativeMessagingHosts",
     "/Library/Application Support/Microsoft Edge/NativeMessagingHosts",
   ]
 
-  static func manifest(forHost name: String) -> NativeMessagingManifest? {
+  /// Every `stdio` manifest for the host, in lookup order. More than one,
+  /// as each browser's copy can allow different extensions.
+  static func manifests(
+    forHost name: String, in roots: [String] = searchRoots
+  ) -> [NativeMessagingManifest] {
+    // Chrome's syntax for a host name. The extension picks the name, and
+    // one with a `/` in it could lead to a manifest of its own making.
+    guard name.wholeMatch(of: /[a-z0-9_]+(\.[a-z0-9_]+)*/) != nil else { return [] }
     let fm = FileManager.default
     let filename = "\(name).json"
-    for root in searchRoots {
+    return roots.compactMap { root in
       let expanded = (root as NSString).expandingTildeInPath
       let url = URL(fileURLWithPath: expanded).appendingPathComponent(filename)
       guard fm.fileExists(atPath: url.path),
         let data = try? Data(contentsOf: url),
         let manifest = try? JSONDecoder().decode(NativeMessagingManifest.self, from: data)
-      else { continue }
+      else { return nil }
       guard manifest.type == "stdio" else {
         logger.error(
           "Native host '\(name, privacy: .public)' has unsupported type='\(manifest.type, privacy: .public)'"
         )
-        continue
+        return nil
       }
-      logger.info(
-        "Resolved native host '\(name, privacy: .public)' → \(manifest.path, privacy: .public)"
-      )
       return manifest
     }
-    return nil
   }
 }
 
@@ -115,20 +118,18 @@ final class NativeMessagingPort {
   init(
     port: WKWebExtension.MessagePort,
     manifest: NativeMessagingManifest,
-    callerOrigin: String?,
+    callerOrigin: String,
     context: WKWebExtensionContext
   ) throws {
     self.port = port
     self.manifestPath = manifest.path
     self.context = context
     logger.info(
-      "Spawning host name=\(manifest.name, privacy: .public) path=\(manifest.path, privacy: .public) origin=\(callerOrigin ?? "(none)", privacy: .public)"
+      "Spawning host name=\(manifest.name, privacy: .public) path=\(manifest.path, privacy: .public) origin=\(callerOrigin, privacy: .public)"
     )
     let process = Process()
     process.executableURL = URL(fileURLWithPath: manifest.path)
-    if let origin = callerOrigin {
-      process.arguments = [origin]
-    }
+    process.arguments = [callerOrigin]
     let stdinPipe = Pipe()
     let stdoutPipe = Pipe()
     let stderrPipe = Pipe()
@@ -157,7 +158,7 @@ final class NativeMessagingPort {
     }
     try process.run()
     logger.info(
-      "Native host launched pid=\(process.processIdentifier) path=\(manifest.path, privacy: .public) origin=\(callerOrigin ?? "(none)", privacy: .public)"
+      "Native host launched pid=\(process.processIdentifier) path=\(manifest.path, privacy: .public) origin=\(callerOrigin, privacy: .public)"
     )
     configureBridges()
     startReadLoop()
