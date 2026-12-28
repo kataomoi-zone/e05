@@ -2838,6 +2838,14 @@ private final class DelegateProxy: NSObject, WKWebExtensionControllerDelegate {
       closeToken,
       .OBJC_ASSOCIATION_RETAIN_NONATOMIC
     )
+    // WebKit sizes the popover from the page's content size, but misses
+    // a size the page settled on before it finished loading, and the
+    // popover opens at the 50pt minimum. Bitwarden sets its width while
+    // loading. Later changes still go through WebKit, which writes the
+    // same property.
+    if let size = action.popupWebView?.intrinsicContentSize, size.width > 0, size.height > 0 {
+      popover.contentViewController?.preferredContentSize = size
+    }
     controller?.popupPopoverDidPresent()
     popover.show(
       relativeTo: anchorRect,
