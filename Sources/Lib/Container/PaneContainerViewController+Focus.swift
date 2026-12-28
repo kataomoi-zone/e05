@@ -578,8 +578,7 @@ extension PaneContainerViewController {
   ///
   /// The share is floored to a device pixel before the handle comes off. A
   /// third is rarely a whole point, and a strip even a fraction of a point
-  /// wider than the band would scroll, which also changes what a handle's
-  /// leading-edge drag is offered (``columnResizeTarget(grippedBy:)``).
+  /// wider than the band would scroll.
   ///
   /// Returns nil when there is no band to share (a view not laid out yet).
   nonisolated static func columnWidth(
@@ -779,8 +778,9 @@ extension PaneContainerViewController {
       guard let self else { return }
       if let pair {
         self.resizePair(following: pair)
-      } else if let column = target, let drag {
-        self.resizeColumn(column, following: drag)
+      } else if let column = target, var current = drag {
+        self.resizeColumn(column, following: &current)
+        drag = current
       }
     }
     installColumnLayoutGestures(on: handle, from: gripColumn)
@@ -809,15 +809,26 @@ extension PaneContainerViewController {
   }
 
   /// One drag of a column's edge, from the press: the width it started at,
-  /// how far the pointer has gone since, and the least the column may
-  /// shrink to.
+  /// how far the pointer has gone since, and the scroll it still owes.
   struct ColumnDrag {
     let startWidth: CGFloat
     let pullsLeadingEdge: Bool
-    /// The floor a leading-edge pull runs into: the start width less the
-    /// scroll there was to give back at the press.
-    let minimumWidth: CGFloat
     var travel: CGFloat = 0
+    /// Scroll a leading-edge pull asked for past an end of the strip. The
+    /// way back uses it up first, so the strip retraces its steps.
+    var owedScroll: CGFloat = 0
+
+    /// Where the strip scrolls to for a change in width. Moved on from
+    /// where it is rather than from the press, as focus or a hover peek can
+    /// scroll it while the button is held.
+    mutating func scrollX(
+      from originX: CGFloat, widthChange: CGFloat, within range: ClosedRange<CGFloat>
+    ) -> CGFloat {
+      let wanted = originX + owedScroll + widthChange
+      let settled = min(max(wanted, range.lowerBound), range.upperBound)
+      owedScroll = wanted - settled
+      return settled
+    }
 
     /// The width the pointer asks for.
     var requestedWidth: CGFloat { startWidth + (pullsLeadingEdge ? -travel : travel) }
@@ -825,15 +836,7 @@ extension PaneContainerViewController {
 
   func beginColumnDrag(_ column: ColumnModel, pullingLeadingEdge: Bool) -> ColumnDrag? {
     guard let width = column.laidOutWidth else { return nil }
-    var minimumWidth: CGFloat = 0
-    if pullingLeadingEdge {
-      // How far the strip can still scroll back toward its leading end.
-      let originX = scrollView.contentView.bounds.origin.x
-      let slack = max(0, originX + bandLeadingInset(in: currentWorkspaceVC))
-      minimumWidth = width - slack
-    }
-    return ColumnDrag(
-      startWidth: width, pullsLeadingEdge: pullingLeadingEdge, minimumWidth: minimumWidth)
+    return ColumnDrag(startWidth: width, pullsLeadingEdge: pullingLeadingEdge)
   }
 
   /// One ⌥-drag of a divider, trading width between the columns either
@@ -966,12 +969,6 @@ extension PaneContainerViewController {
   /// leading edge; every other handle pulls the trailing edge. Either way
   /// the divider under the cursor travels with it (see ``resizeColumn``).
   ///
-  /// A leading-edge pull is paid for in scroll, so it is only offered while
-  /// the strip has scroll to spend. With the whole strip inside the
-  /// viewport there is none — and the reason to reach past the divider for
-  /// the focused column has gone with it, since every column is already on
-  /// screen — so the handle goes back to being its own neighbour's grip.
-  ///
   /// Returns nil when neither column can be resized, which is what makes
   /// the handle inactive. A folded column's own handle therefore stays
   /// live while the focus can take the drag — the fold only suppresses a
@@ -979,23 +976,22 @@ extension PaneContainerViewController {
   func columnResizeTarget(
     grippedBy gripColumn: ColumnModel
   ) -> (column: ColumnModel, pullsLeadingEdge: Bool)? {
+    Self.columnResizeTarget(
+      grippedBy: gripColumn, focused: columns[safe: focusedColumnIndex], in: columns)
+  }
+
+  static func columnResizeTarget(
+    grippedBy gripColumn: ColumnModel, focused: ColumnModel?, in columns: [ColumnModel]
+  ) -> (column: ColumnModel, pullsLeadingEdge: Bool)? {
     // Pinned columns sit in the leading overlay rather than the strip, so
     // the handles are laid out against this filtered order (see
     // `rebuildStackView`) and the left-of / right-of test has to match it.
     let strip = columns.filter { !$0.isPinned }
     guard let gripIndex = strip.firstIndex(where: { $0 === gripColumn }) else { return nil }
-    if let focused = columns[safe: focusedColumnIndex], !focused.isFolded,
+    if let focused, !focused.isFolded,
       let focusedIndex = strip.firstIndex(where: { $0 === focused })
     {
-      let pullsLeadingEdge = gripIndex < focusedIndex
-      // The scrollable range is exactly `content - visible`, the same
-      // quantity `columnScrollTargetX` reads as "nothing to scroll for any
-      // mode".
-      let visible =
-        scrollView.contentView.bounds.width - bandLeadingInset(in: currentWorkspaceVC)
-      if !pullsLeadingEdge || stackView.frame.width > visible {
-        return (focused, pullsLeadingEdge)
-      }
+      return (focused, gripIndex < focusedIndex)
     }
     return gripColumn.isFolded ? nil : (gripColumn, false)
   }
@@ -1017,14 +1013,10 @@ extension PaneContainerViewController {
   /// change pins the far edge in place, which leaves the near edge and the
   /// grabbed divider moving with the cursor.
   ///
-  /// LIMITATION: the scroll can only give back what it has taken, so
-  /// shrinking from the leading edge stops once the strip is against its
-  /// leading end, so the column goes no narrower than the start less that
-  /// scroll. Letting the far edge start moving there is the
-  /// behaviour the scroll exists to avoid, and growing again is what buys
-  /// the next shrink back. ``columnResizeTarget`` keeps the pull off a
-  /// strip that has no scroll at all.
-  func resizeColumn(_ column: ColumnModel, following drag: ColumnDrag) {
+  /// The scroll cannot go past either end of the strip, so a strip inside
+  /// the window has none to give. There the width still changes, and the
+  /// far edge is the one that moves.
+  func resizeColumn(_ column: ColumnModel, following drag: inout ColumnDrag) {
     // Fold owns the width, should the column fold mid-drag.
     guard !column.isFolded, let previousWidth = column.laidOutWidth,
       let maximumWidth = resolvedWidth(maximumFraction(for: column))
@@ -1037,7 +1029,7 @@ extension PaneContainerViewController {
         requestedWidth: drag.requestedWidth,
         // Below the floor the column shows the floor; the share kept is
         // the one for the width on screen.
-        minimumWidth: max(drag.minimumWidth, Self.minPaneWidth),
+        minimumWidth: Self.minPaneWidth,
         maximumWidth: maximumWidth, presets: presets, snapDistance: Self.columnSnapDistance),
       let fraction = dragged.preset ?? fraction(forWidth: dragged.width),
       fraction != column.widthFraction
@@ -1048,14 +1040,18 @@ extension PaneContainerViewController {
     // layout pass below is too dear to run on every mouse-move for it.
     guard drag.pullsLeadingEdge, let width = resolvedWidth(fraction), width != previousWidth
     else { return }
-    let applied = width - previousWidth
     // The origin is written against the strip's new width, so the layout
     // has to settle first — the clip view would otherwise clamp the move to
     // the content size it still believes in. The scroll view's own subtree
     // is the whole of what has to settle, and a drag asks for this on every
     // mouse-move event, so the rest of the container is left out of it.
     scrollView.layoutSubtreeIfNeeded()
-    scrollView.contentView.setBoundsOrigin(NSPoint(x: originX + applied, y: 0))
+    let target = drag.scrollX(
+      from: originX, widthChange: width - previousWidth,
+      within: Self.scrollRange(
+        visibleWidth: scrollView.contentView.bounds.width, contentWidth: stackView.frame.width,
+        insetLeft: bandLeadingInset(in: currentWorkspaceVC), insetRight: 0))
+    scrollView.contentView.setBoundsOrigin(NSPoint(x: target, y: 0))
   }
 
   /// Rebuild the containerView of a column from its panes array.

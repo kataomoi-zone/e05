@@ -224,8 +224,9 @@ extension PaneContainerViewController {
     }
     handle.onDrag = { [weak self, weak column, weak vc] deltaX in
       drag?.travel += deltaX
-      guard let self, let column, let vc, let drag else { return }
-      self.resizeColumn(column, following: drag)
+      guard let self, let column, let vc, var current = drag else { return }
+      self.resizeColumn(column, following: &current)
+      drag = current
       self.applyLeadingInset(in: vc)
     }
     installColumnLayoutGestures(on: handle, from: column)

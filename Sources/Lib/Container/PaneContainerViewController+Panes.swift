@@ -1191,6 +1191,14 @@ extension PaneContainerViewController {
       gap: WorkspaceViewController.outerMargin)
   }
 
+  /// The scroll origins between the strip's two ends, which is the leading
+  /// one alone for a strip that fits.
+  nonisolated static func scrollRange(
+    visibleWidth: CGFloat, contentWidth: CGFloat, insetLeft: CGFloat, insetRight: CGFloat
+  ) -> ClosedRange<CGFloat> {
+    -insetLeft...max(-insetLeft, contentWidth - visibleWidth + insetRight)
+  }
+
   /// Pure scroll-target math shared by every column scroll. Returns
   /// the new `scrollView.contentView.bounds.origin.x`, or `nil` for "do
   /// not scroll". All values are in the scroll view's document
@@ -1215,9 +1223,10 @@ extension PaneContainerViewController {
     // Whole content already fits — nothing to scroll for any mode.
     guard contentWidth > effective else { return nil }
 
-    let minScrollX = -insetLeft
-    let maxScrollX = contentWidth - visibleWidth + insetRight
-    func clamp(_ x: CGFloat) -> CGFloat { max(minScrollX, min(maxScrollX, x)) }
+    let range = scrollRange(
+      visibleWidth: visibleWidth, contentWidth: contentWidth, insetLeft: insetLeft,
+      insetRight: insetRight)
+    func clamp(_ x: CGFloat) -> CGFloat { max(range.lowerBound, min(range.upperBound, x)) }
 
     // Origins that seat the column against the post-inset band's
     // leading / trailing edge with `margin` of gutter to spare.

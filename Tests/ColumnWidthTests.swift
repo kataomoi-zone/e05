@@ -145,10 +145,8 @@ struct DraggedWidthTests {
     #expect(drag(900, maximum: 850)?.width == 850)
   }
 
-  @Test("a leading-edge pull goes no narrower than the scroll can pay for")
+  @Test("a preset below the minimum does not pull the width past it")
   func minimumHolds() {
-    // Started at 776 with 120pt of scroll: 656 is as narrow as it goes,
-    // and the preset near the pointer, 581, is below that.
     #expect(drag(585, minimum: 656)?.width == 656)
     #expect(drag(585, minimum: 656)?.preset == nil)
   }
@@ -164,6 +162,83 @@ struct DraggedWidthTests {
       (.full, 775), (.twoThirds, 514), (.half, 320), (.third, 320),
     ]
     #expect(drag(315, squeezed)?.preset == .half)
+  }
+}
+
+@Suite("PaneContainerViewController.columnResizeTarget")
+@MainActor
+struct ColumnResizeTargetTests {
+  private let columns = (0..<3).map { _ in
+    ColumnModel(pane: PaneModel(address: .blankBrowser, ghosttyApp: nil))
+  }
+
+  private func target(grip: Int, focus: Int) -> (index: Int?, pullsLeadingEdge: Bool)? {
+    PaneContainerViewController.columnResizeTarget(
+      grippedBy: columns[grip], focused: columns[focus], in: columns
+    ).map { found in
+      (columns.firstIndex { $0 === found.column }, found.pullsLeadingEdge)
+    }
+  }
+
+  @Test("a divider left of the focused column pulls its leading edge")
+  func leadingEdge() {
+    #expect(target(grip: 1, focus: 2)?.index == 2)
+    #expect(target(grip: 1, focus: 2)?.pullsLeadingEdge == true)
+  }
+
+  @Test("the focused column's own divider and those past it pull its trailing edge")
+  func trailingEdge() {
+    #expect(target(grip: 1, focus: 1)?.index == 1)
+    #expect(target(grip: 1, focus: 1)?.pullsLeadingEdge == false)
+    #expect(target(grip: 2, focus: 0)?.index == 0)
+    #expect(target(grip: 2, focus: 0)?.pullsLeadingEdge == false)
+  }
+
+  @Test("a focused column that is folded or pinned leaves the drag to the divider's own")
+  func fallsBack() {
+    columns[2].isFolded = true
+    #expect(target(grip: 1, focus: 2)?.index == 1)
+    #expect(target(grip: 2, focus: 2) == nil)
+    columns[0].isPinned = true
+    #expect(target(grip: 1, focus: 0)?.index == 1)
+    #expect(target(grip: 1, focus: 0)?.pullsLeadingEdge == false)
+  }
+}
+
+@Suite("PaneContainerViewController.ColumnDrag.scrollX")
+struct ColumnDragScrollTests {
+  private var drag = PaneContainerViewController.ColumnDrag(
+    startWidth: 500, pullsLeadingEdge: true)
+
+  /// A 1000pt view behind a 200pt sidebar.
+  private func range(content: CGFloat) -> ClosedRange<CGFloat> {
+    PaneContainerViewController.scrollRange(
+      visibleWidth: 1000, contentWidth: content, insetLeft: 200, insetRight: 0)
+  }
+
+  @Test("the scroll follows the width, so the far edge holds still")
+  mutating func follows() {
+    #expect(drag.scrollX(from: 100, widthChange: 50, within: range(content: 1500)) == 150)
+  }
+
+  @Test("a pull past the leading end comes back the way it went")
+  mutating func leadingEnd() {
+    #expect(drag.scrollX(from: -150, widthChange: -120, within: range(content: 1200)) == -200)
+    #expect(drag.scrollX(from: -200, widthChange: 70, within: range(content: 1270)) == -200)
+    #expect(drag.scrollX(from: -200, widthChange: 50, within: range(content: 1320)) == -150)
+  }
+
+  @Test("a strip that fits scrolls only once it outgrows the window, and back")
+  mutating func fits() {
+    #expect(drag.scrollX(from: -200, widthChange: 50, within: range(content: 600)) == -200)
+    #expect(drag.scrollX(from: -200, widthChange: 250, within: range(content: 850)) == -150)
+    #expect(drag.scrollX(from: -150, widthChange: -300, within: range(content: 550)) == -200)
+  }
+
+  @Test("a scroll from elsewhere during the drag is kept")
+  mutating func movedMeanwhile() {
+    #expect(drag.scrollX(from: 100, widthChange: 50, within: range(content: 1500)) == 150)
+    #expect(drag.scrollX(from: 400, widthChange: 10, within: range(content: 1510)) == 410)
   }
 }
 
