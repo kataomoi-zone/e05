@@ -1059,6 +1059,7 @@ public final class ExtensionController {
     case nativeHostNotFound = 12
     case nativeHostLaunchFailed = 13
     case nativeHostForbidden = 14
+    case permissionMissing = 15
   }
 
   /// Chrome version pinned for the Chrome Web Store update endpoint.
@@ -2592,6 +2593,25 @@ private final class DelegateProxy: NSObject, WKWebExtensionControllerDelegate {
           userInfo: [
             NSLocalizedDescriptionKey:
               "Native messaging host '\(host)' is not bridged in e05."
+          ]
+        )
+      )
+      return
+    }
+    // Any extension can name this host, so the clipboard is open only to
+    // one that was granted it.
+    let needed = ["copyToClipboard": "clipboardWrite", "readFromClipboard": "clipboardRead"]
+    if let permission = needed[command],
+      !ExtensionAccess(context.webExtension).permissions.contains(permission)
+    {
+      replyHandler(
+        nil,
+        NSError(
+          domain: ExtensionController.errorDomain,
+          code: ExtensionController.ErrorCode.permissionMissing.rawValue,
+          userInfo: [
+            NSLocalizedDescriptionKey:
+              "'\(command)' needs the '\(permission)' permission."
           ]
         )
       )

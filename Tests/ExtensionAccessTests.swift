@@ -38,4 +38,19 @@ struct ExtensionAccessTests {
     #expect(
       ExtensionAccess(permissions: [], sites: []).summary == "It asks for no special access.")
   }
+
+  @Test(
+    "reading the clipboard is listed when the manifest asks, though WebKit drops it",
+    arguments: [("permissions", true), ("optional_permissions", true), ("other", false)])
+  func clipboardRead(key: String, listed: Bool) async throws {
+    let dir = FileManager.default.temporaryDirectory
+      .appendingPathComponent("extension-access-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    try Data(
+      #"{"manifest_version":2,"name":"x","version":"1","\#(key)":["clipboardRead"]}"#.utf8
+    ).write(to: dir.appendingPathComponent("manifest.json"))
+    let ext = try await WKWebExtension(resourceBaseURL: dir)
+    #expect(ExtensionAccess(ext).permissions == (listed ? ["clipboardRead"] : []))
+  }
 }

@@ -38,9 +38,17 @@ struct ExtensionAccess {
 
 extension ExtensionAccess {
   init(_ ext: WKWebExtension) {
-    self.init(
-      permissions: Set(ext.requestedPermissions.union(ext.optionalPermissions).map(\.rawValue)),
-      sites: Array(ext.allRequestedMatchPatterns))
+    var permissions = Set(
+      ext.requestedPermissions.union(ext.optionalPermissions).map(\.rawValue))
+    // WebKit leaves out the permissions it does not know, and this is one
+    // that `DelegateProxy` acts on.
+    let declared = ["permissions", "optional_permissions"].flatMap {
+      ext.manifest[$0] as? [Any] ?? []
+    }
+    if declared.contains(where: { $0 as? String == "clipboardRead" }) {
+      permissions.insert("clipboardRead")
+    }
+    self.init(permissions: permissions, sites: Array(ext.allRequestedMatchPatterns))
   }
 }
 
