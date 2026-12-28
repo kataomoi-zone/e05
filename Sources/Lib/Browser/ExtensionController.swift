@@ -48,10 +48,35 @@ public final class ExtensionController {
       let path = ext.sourceURL.standardizedFileURL.path
       guard path.hasPrefix(storeRoot) else { return nil }
       let id = ext.sourceURL.lastPathComponent
-      guard id.count == 32, id.range(of: #"^[a-p]{32}$"#, options: .regularExpression) != nil
-      else { return nil }
-      return id
+      return Self.isChromeWebStoreID(id) ? id : nil
     }
+  }
+
+  private nonisolated static func isChromeWebStoreID(_ name: String) -> Bool {
+    name.range(of: #"^[a-p]{32}$"#, options: .regularExpression) != nil
+  }
+
+  /// The caller a native messaging host is told it is talking to.
+  /// 1Password's helper only answers its published extension ID.
+  /// A store install is named by the directory it was unpacked into,
+  /// ahead of the `_e05_caller_origin` the rewriter derives from the
+  /// manifest's `key`: a package could ship that file itself and pass
+  /// for another extension. The first caller the host's manifest lists is
+  /// a last resort, as it may belong to another channel of the extension.
+  nonisolated static func nativeCallerOrigin(
+    extensionDirectory: URL?, manifest: NativeMessagingManifest
+  ) -> String? {
+    if let dir = extensionDirectory {
+      if isChromeWebStoreID(dir.lastPathComponent) {
+        return "chrome-extension://\(dir.lastPathComponent)/"
+      }
+      let saved = try? String(
+        contentsOf: dir.appendingPathComponent("_e05_caller_origin"), encoding: .utf8)
+      if let origin = saved?.trimmingCharacters(in: .whitespacesAndNewlines), !origin.isEmpty {
+        return origin
+      }
+    }
+    return manifest.allowedOrigins?.first ?? manifest.allowedExtensions?.first
   }
 
   /// Remove the unpacked Chrome Web Store extension whose directory
@@ -888,9 +913,8 @@ public final class ExtensionController {
   /// Locate the on-disk extension directory backing `context`.
   /// `contextsByFilename` is the only mapping we own; reverse-lookup
   /// by identity to find the install path under `extensionsRoot`.
-  /// Used by the native-messaging delegate to read the rewriter's
-  /// pre-computed `_e05_caller_origin` when handing the host an
-  /// authentic chrome-extension origin URL.
+  /// Used by the native-messaging delegate to work out the
+  /// chrome-extension origin URL it hands the host.
   func extensionDirectory(for context: WKWebExtensionContext) -> URL? {
     guard let filename = filenamesByContextID[ObjectIdentifier(context)] else {
       return nil
@@ -2643,32 +2667,8 @@ private final class DelegateProxy: NSObject, WKWebExtensionControllerDelegate {
     // it is talking to. Bitwarden Desktop refuses to negotiate the
     // encryption handshake without this — it routes per-extension keys
     // by origin.
-    //
-    // 1Password Browser Helper validates the origin against the
-    // production extension ID (`aeblfdkhh…`) derived from the CRX
-    // `key`. Our ManifestRewriter strips `key` so the manifest WebKit
-    // sees no longer carries it; pre-write the derived
-    // `chrome-extension://<id>/` to `_e05_caller_origin` next to the
-    // manifest and prefer it here. Hosts that don't validate (Bitwarden
-    // Desktop) don't care which valid-shape origin we send. Falling
-    // back to the manifest's first allowed origin keeps the lookup
-    // robust when the marker file is absent.
-    let callerOrigin: String? = {
-      if let extDir = controller?.extensionDirectory(for: context) {
-        let originFile = extDir.appendingPathComponent("_e05_caller_origin")
-        if let data = try? Data(contentsOf: originFile),
-          let s = String(data: data, encoding: .utf8)?.trimmingCharacters(
-            in: .whitespacesAndNewlines),
-          !s.isEmpty
-        {
-          logger.debug(
-            "using derived caller origin '\(s, privacy: .public)' for host '\(appId, privacy: .public)'"
-          )
-          return s
-        }
-      }
-      return manifest.allowedOrigins?.first ?? manifest.allowedExtensions?.first
-    }()
+    let callerOrigin = ExtensionController.nativeCallerOrigin(
+      extensionDirectory: controller?.extensionDirectory(for: context), manifest: manifest)
     let key = ObjectIdentifier(port)
     let cid = ObjectIdentifier(context)
     // Collapse duplicate (context, manifestPath) connections. WebKit

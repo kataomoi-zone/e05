@@ -213,3 +213,77 @@ struct BackgroundShimTests {
     #expect(result?.toString() == #"[{},{"policy":1},{}]"#)
   }
 }
+
+@Suite("ExtensionController.nativeCallerOrigin")
+struct NativeCallerOriginTests {
+  private let storeID = "aeblfdkhhhdcdjpifhhbdiojplfjncoa"
+  private let manifest = NativeMessagingManifest(
+    name: "host", path: "/host", type: "stdio", description: nil,
+    allowedOrigins: ["chrome-extension://otherchannel/"], allowedExtensions: nil)
+
+  private func withExtensionDir(_ name: String, _ body: (URL) throws -> Void) throws {
+    let root = FileManager.default.temporaryDirectory
+      .appendingPathComponent("caller-origin-\(UUID().uuidString)")
+    let dir = root.appendingPathComponent(name)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    try body(dir)
+  }
+
+  @Test("a store package without a key is named by its store ID")
+  func storePackageWithoutKey() throws {
+    try withExtensionDir(storeID) { dir in
+      #expect(
+        ExtensionController.nativeCallerOrigin(extensionDirectory: dir, manifest: manifest)
+          == "chrome-extension://\(storeID)/")
+    }
+  }
+
+  @Test("an unpacked extension uses the origin saved from its key")
+  func savedOrigin() throws {
+    try withExtensionDir("my-extension") { dir in
+      try Data("chrome-extension://fromkey/\n".utf8)
+        .write(to: dir.appendingPathComponent("_e05_caller_origin"))
+      #expect(
+        ExtensionController.nativeCallerOrigin(extensionDirectory: dir, manifest: manifest)
+          == "chrome-extension://fromkey/")
+    }
+  }
+
+  @Test("a store package can't name itself with a bundled origin file")
+  func bundledOriginIgnored() throws {
+    try withExtensionDir(storeID) { dir in
+      try Data("chrome-extension://someoneelse/".utf8)
+        .write(to: dir.appendingPathComponent("_e05_caller_origin"))
+      #expect(
+        ExtensionController.nativeCallerOrigin(extensionDirectory: dir, manifest: manifest)
+          == "chrome-extension://\(storeID)/")
+    }
+  }
+
+  @Test("a Firefox-style host is given its add-on ID only when the caller is unknown")
+  func firefoxHost() throws {
+    let firefox = NativeMessagingManifest(
+      name: "host", path: "/host", type: "stdio", description: nil,
+      allowedOrigins: nil, allowedExtensions: ["addon@example.com"])
+    try withExtensionDir(storeID) { dir in
+      #expect(
+        ExtensionController.nativeCallerOrigin(extensionDirectory: dir, manifest: firefox)
+          == "chrome-extension://\(storeID)/")
+    }
+    try withExtensionDir("my-extension") { dir in
+      #expect(
+        ExtensionController.nativeCallerOrigin(extensionDirectory: dir, manifest: firefox)
+          == "addon@example.com")
+    }
+  }
+
+  @Test("an unpacked extension falls back to the host's first allowed origin")
+  func unpacked() throws {
+    try withExtensionDir("my-extension") { dir in
+      #expect(
+        ExtensionController.nativeCallerOrigin(extensionDirectory: dir, manifest: manifest)
+          == "chrome-extension://otherchannel/")
+    }
+  }
+}
