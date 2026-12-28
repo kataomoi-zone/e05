@@ -742,7 +742,7 @@ enum ManifestRewriter {
   /// *external file* (not an inline `<script>`) — restrictive CSPs
   /// (1Password's `script-src 'self' 'wasm-unsafe-eval'`) silently
   /// block inline scripts and the shim never runs.
-  fileprivate static let bgShimSource: String = """
+  static let bgShimSource: String = """
     (function() {
       if (typeof chrome === 'undefined') return;
       function stubEvent() {
@@ -1166,6 +1166,39 @@ enum ManifestRewriter {
           console.log('[e05/bg-shim] chrome.privacy stubbed at', location.href);
         }
       } catch (e) { console.warn('[e05/bg-shim] chrome.privacy stub failed:', e); }
+      // chrome.storage.managed: WebKit has no managed storage area.
+      // 1Password subscribes to `browser.storage.managed.onChanged`
+      // during init, and the TypeError aborts the whole background, so
+      // its popup spins forever. An empty, read-only area is what Chrome
+      // shows when no administrator has set a policy.
+      try {
+        if (chrome.storage && !chrome.storage.managed) {
+          var managedArea = {
+            get: function(keys, cb) {
+              if (typeof keys === 'function') { cb = keys; keys = null; }
+              // An object asks for its own values as the defaults.
+              var found = (keys && typeof keys === 'object' && !Array.isArray(keys))
+                ? Object.assign({}, keys) : {};
+              if (typeof cb === 'function') cb(found);
+              return Promise.resolve(found);
+            },
+            onChanged: stubEvent(),
+          };
+          // WebKit hands out a new `storage` object later on, dropping
+          // anything set on this one, so keep this one and serve it
+          // from a getter on both namespaces.
+          var storageArea = chrome.storage;
+          storageArea.managed = managedArea;
+          [globalThis.chrome, globalThis.browser].forEach(function(ns) {
+            if (!ns) return;
+            Object.defineProperty(ns, 'storage', {
+              get: function() { return storageArea; },
+              configurable: true, enumerable: true,
+            });
+          });
+          console.log('[e05/bg-shim] chrome.storage.managed stubbed at', location.href);
+        }
+      } catch (e) { console.warn('[e05/bg-shim] storage.managed stub failed:', e); }
       // chrome.tabs.remove: Apple WKWebExtension does not implement
       // closing a tab via this entry point. 1Password's bg calls
       // it once the migration / welcome tab work is done; the

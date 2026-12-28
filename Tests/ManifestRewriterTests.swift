@@ -1,4 +1,5 @@
 import Foundation
+import JavaScriptCore
 import Testing
 
 @testable import E05Lib
@@ -163,5 +164,52 @@ struct ManifestRewriterMV2Tests {
         try ManifestRewriter.mv3ToMV2(at: dir)
       }
     }
+  }
+}
+
+@Suite("ManifestRewriter.bgShimSource")
+struct BackgroundShimTests {
+  /// A background scope like WebKit's: one namespace under two names,
+  /// whose `storage` is a new object on every read.
+  private func shimmedContext() throws -> JSContext {
+    let context = try #require(JSContext())
+    context.evaluateScript(
+      """
+      var location = { href: 'webkit-extension://test/_e05_bg.html' };
+      var chrome = {};
+      Object.defineProperty(chrome, 'storage', {
+        get: function() { return { local: 'local' }; }, configurable: true,
+      });
+      var browser = chrome;
+      """)
+    context.evaluateScript(ManifestRewriter.bgShimSource)
+    return context
+  }
+
+  @Test("managed storage stays in place beside the real areas")
+  func managedStoragePersists() throws {
+    let context = try shimmedContext()
+    let result = context.evaluateScript(
+      """
+      browser.storage.managed.onChanged.addListener(function() {});
+      browser.storage.local;
+      """)
+    #expect(context.exception == nil)
+    #expect(result?.toString() == "local")
+  }
+
+  @Test("managed storage answers empty, or with the defaults asked for")
+  func managedStorageGet() throws {
+    let context = try shimmedContext()
+    let result = context.evaluateScript(
+      """
+      var found = [];
+      function keep(items) { found.push(items); }
+      browser.storage.managed.get('policy', keep);
+      browser.storage.managed.get({ policy: 1 }, keep);
+      browser.storage.managed.get(keep);
+      JSON.stringify(found);
+      """)
+    #expect(result?.toString() == #"[{},{"policy":1},{}]"#)
   }
 }
